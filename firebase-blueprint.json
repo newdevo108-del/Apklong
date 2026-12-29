@@ -1,0 +1,106 @@
+{
+  "entities": {
+    "AppListing": {
+      "title": "AppListing",
+      "description": "Published Android application metadata and APK download details.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 80, "description": "Display name of the app." },
+        "packageName": { "type": "string", "minLength": 5, "maxLength": 120, "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$", "description": "Android applicationId package name." },
+        "version": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[0-9A-Za-z.\\-+]+$", "description": "Semantic version label." },
+        "versionCode": { "type": "integer", "description": "Monotonic Android version code." },
+        "category": { "type": "string", "enum": ["Games", "Tools", "Social", "Finance", "Productivity"], "description": "Primary store category." },
+        "shortDescription": { "type": "string", "minLength": 10, "maxLength": 160, "description": "One-line catalog summary." },
+        "fullDescription": { "type": "string", "minLength": 20, "maxLength": 4000, "description": "Detailed app overview." },
+        "whatsNew": { "type": "string", "maxLength": 1500, "description": "Release changelog notes." },
+        "developerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Firebase UID of the publishing developer." },
+        "developerName": { "type": "string", "minLength": 2, "maxLength": 80, "description": "Public studio or developer display name." },
+        "iconUrl": { "type": "string", "minLength": 1, "maxLength": 500, "description": "URL or asset path to app icon." },
+        "screenshots": { "type": "array", "description": "Up to 8 screenshot URLs." },
+        "apkUrl": { "type": "string", "minLength": 1, "maxLength": 500, "description": "Direct APK download URL." },
+        "apkSizeBytes": { "type": "integer", "description": "APK byte length." },
+        "apkSizeLabel": { "type": "string", "minLength": 2, "maxLength": 24, "description": "Human-readable APK size label." },
+        "sha256": { "type": "string", "maxLength": 64, "description": "SHA-256 package checksum." },
+        "minAndroid": { "type": "string", "maxLength": 24, "description": "Minimum supported Android version." },
+        "license": { "type": "string", "maxLength": 40, "description": "App distribution license." },
+        "downloadCount": { "type": "integer", "description": "Total downloads recorded." },
+        "ratingAvg": { "type": "number", "description": "Average user rating between 0 and 5." },
+        "ratingCount": { "type": "integer", "description": "Total number of user reviews." },
+        "featured": { "type": "boolean", "description": "Whether featured on home banner." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": [
+        "title",
+        "packageName",
+        "version",
+        "versionCode",
+        "category",
+        "shortDescription",
+        "fullDescription",
+        "whatsNew",
+        "developerId",
+        "developerName",
+        "iconUrl",
+        "screenshots",
+        "apkUrl",
+        "apkSizeBytes",
+        "apkSizeLabel",
+        "sha256",
+        "minAndroid",
+        "license",
+        "downloadCount",
+        "ratingAvg",
+        "ratingCount",
+        "featured",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppReview": {
+      "title": "AppReview",
+      "description": "User rating and written review for a specific app.",
+      "type": "object",
+      "properties": {
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Parent app document ID." },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Reviewer Firebase UID." },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 60, "description": "Reviewer display name." },
+        "rating": { "type": "integer", "description": "Star rating from 1 to 5." },
+        "comment": { "type": "string", "minLength": 4, "maxLength": 800, "description": "Review text." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["appId", "authorId", "authorName", "rating", "comment", "createdAt", "updatedAt"]
+    },
+    "DeveloperProfile": {
+      "title": "DeveloperProfile",
+      "description": "Private developer account profile containing PII isolated to owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Owner Firebase UID." },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Developer display name." },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160, "description": "Account email address." },
+        "role": { "type": "string", "enum": ["developer"], "description": "Account role." },
+        "organization": { "type": "string", "maxLength": 80, "description": "Publisher organization name." },
+        "website": { "type": "string", "maxLength": 200, "description": "Developer website URL." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["uid", "displayName", "email", "role", "organization", "website", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/apps/{appId}": {
+      "schema": { "$ref": "#/entities/AppListing" },
+      "description": "Publicly readable catalog of Android APK listings managed by their owning developer."
+    },
+    "/apps/{appId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/AppReview" },
+      "description": "Publicly readable ratings and reviews linked to a parent app listing."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/DeveloperProfile" },
+      "description": "Private developer profile with PII restricted strictly to the authenticated owner."
+    }
+  }
+}

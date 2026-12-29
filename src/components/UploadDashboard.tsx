@@ -1,0 +1,787 @@
+import { useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  CheckCircle2,
+  Edit3,
+  FileArchive,
+  ImagePlus,
+  Lock,
+  Package,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { ADMIN_EMAIL, isAdminUser } from '../lib/admin';
+import { db, handleFirestoreError } from '../lib/firebase';
+import { uploadApkFile, uploadImageFile } from '../lib/storage';
+import {
+  APP_CATEGORIES,
+  OperationType,
+  type AppCategory,
+  type AppListing,
+} from '../types';
+import { AppIcon } from './AppIcon';
+import { AuthPanel } from './AuthPanel';
+
+interface UploadDashboardProps {
+  user: User | null;
+  myApps: AppListing[];
+  onAppSaved: () => Promise<void>;
+  onOpenApp: (app: AppListing) => void;
+}
+
+const PACKAGE_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
+const VERSION_REGEX = /^[0-9A-Za-z.\-+]+$/;
+
+export function UploadDashboard({
+  user,
+  myApps,
+  onAppSaved,
+  onOpenApp,
+}: UploadDashboardProps) {
+  const iconInputRef = useRef<HTMLInputElement>(null);
+  const shotsInputRef = useRef<HTMLInputElement>(null);
+  const apkInputRef = useRef<HTMLInputElement>(null);
+
+  const [editingAppId, setEditingAppId] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  const [packageName, setPackageName] = useState('');
+  const [version, setVersion] = useState('1.0.0');
+  const [versionCode, setVersionCode] = useState('1');
+  const [category, setCategory] = useState<AppCategory>('Tools');
+  const [developerName, setDeveloperName] = useState(user?.displayName || '');
+  const [minAndroid, setMinAndroid] = useState('Android 9.0+');
+  const [license, setLicense] = useState('MIT');
+  const [shortDescription, setShortDescription] = useState('');
+  const [fullDescription, setFullDescription] = useState('');
+  const [whatsNew, setWhatsNew] = useState('');
+  const [featured, setFeatured] = useState(false);
+
+  const [iconUrl, setIconUrl] = useState('');
+  const [screenshots, setScreenshots] = useState<string[]>([]);
+  const [apkUrl, setApkUrl] = useState('');
+  const [apkSizeBytes, setApkSizeBytes] = useState(0);
+  const [apkSizeLabel, setApkSizeLabel] = useState('');
+  const [sha256, setSha256] = useState('');
+  const [apkFileName, setApkFileName] = useState('');
+
+  const [uploadingIcon, setUploadingIcon] = useState(false);
+  const [uploadingShots, setUploadingShots] = useState(false);
+  const [uploadingApk, setUploadingApk] = useState(false);
+  const [apkProgress, setApkProgress] = useState(0);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [formSuccess, setFormSuccess] = useState('');
+
+  if (!user) {
+    return (
+      <div className="max-w-[1120px] mx-auto px-4 md:px-6 py-10 pb-28 md:py-14">
+        <AuthPanel
+          heading="Admin Sign In"
+          subheading={`Only the store administrator (${ADMIN_EMAIL}) can publish, update, or delete apps. Sign in with your verified admin account to continue.`}
+        />
+      </div>
+    );
+  }
+
+  if (!isAdminUser(user)) {
+    return (
+      <div className="max-w-[640px] mx-auto px-4 md:px-6 py-12 pb-28">
+        <div className="rounded-2xl bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 p-8 text-center">
+          <div className="mx-auto w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center mb-4">
+            <Lock className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+            Admin access required
+          </h1>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            Publishing and managing APKs is restricted to the store administrator ({ADMIN_EMAIL}).
+            You are signed in as <span className="font-mono">{user.email || 'unknown'}</span>.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const resetForm = () => {
+    setEditingAppId(null);
+    setTitle('');
+    setPackageName('');
+    setVersion('1.0.0');
+    setVersionCode('1');
+    setCategory('Tools');
+    setDeveloperName(user.displayName || '');
+    setMinAndroid('Android 9.0+');
+    setLicense('MIT');
+    setShortDescription('');
+    setFullDescription('');
+    setWhatsNew('');
+    setFeatured(false);
+    setIconUrl('');
+    setScreenshots([]);
+    setApkUrl('');
+    setApkSizeBytes(0);
+    setApkSizeLabel('');
+    setSha256('');
+    setApkFileName('');
+    setApkProgress(0);
+    setFormError('');
+  };
+
+  const loadForEdit = (app: AppListing) => {
+    setEditingAppId(app.id);
+    setTitle(app.title);
+    setPackageName(app.packageName);
+    setVersion(app.version);
+    setVersionCode(String(app.versionCode));
+    setCategory(app.category);
+    setDeveloperName(app.developerName);
+    setMinAndroid(app.minAndroid);
+    setLicense(app.license);
+    setShortDescription(app.shortDescription);
+    setFullDescription(app.fullDescription);
+    setWhatsNew(app.whatsNew);
+    setFeatured(app.featured);
+    setIconUrl(app.iconUrl);
+    setScreenshots(app.screenshots || []);
+    setApkUrl(app.apkUrl);
+    setApkSizeBytes(app.apkSizeBytes);
+    setApkSizeLabel(app.apkSizeLabel);
+    setSha256(app.sha256);
+    setApkFileName(`${app.packageName}-v${app.version}.apk`);
+    setFormError('');
+    setFormSuccess('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleIconPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormError('');
+    setUploadingIcon(true);
+    try {
+      const meta = await uploadImageFile(file);
+      setIconUrl(meta.url);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Icon upload failed.');
+    } finally {
+      setUploadingIcon(false);
+      if (iconInputRef.current) iconInputRef.current.value = '';
+    }
+  };
+
+  const handleScreenshotsPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    const remaining = 8 - screenshots.length;
+    if (remaining <= 0) {
+      setFormError('Maximum 8 screenshots allowed per app listing.');
+      return;
+    }
+    setFormError('');
+    setUploadingShots(true);
+    try {
+      const toUpload = files.slice(0, remaining);
+      const uploadedUrls: string[] = [];
+      for (const file of toUpload) {
+        const meta = await uploadImageFile(file);
+        uploadedUrls.push(meta.url);
+      }
+      setScreenshots((prev) => [...prev, ...uploadedUrls].slice(0, 8));
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Screenshot upload failed.');
+    } finally {
+      setUploadingShots(false);
+      if (shotsInputRef.current) shotsInputRef.current.value = '';
+    }
+  };
+
+  const handleApkPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.apk')) {
+      setFormError('Please select a valid .apk file.');
+      return;
+    }
+    setFormError('');
+    setUploadingApk(true);
+    setApkProgress(0);
+    try {
+      const meta = await uploadApkFile(file, setApkProgress);
+      setApkUrl(meta.url);
+      setApkSizeBytes(meta.sizeBytes);
+      setApkSizeLabel(meta.sizeLabel);
+      setSha256(meta.sha256);
+      setApkFileName(meta.originalName);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'APK upload failed.');
+    } finally {
+      setUploadingApk(false);
+      if (apkInputRef.current) apkInputRef.current.value = '';
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+    setFormSuccess('');
+
+    if (!user.emailVerified) {
+      setFormError('Please verify your email address before publishing apps.');
+      return;
+    }
+
+    const cleanTitle = title.trim();
+    const cleanPkg = packageName.trim();
+    const cleanVer = version.trim();
+    const parsedCode = Math.max(1, parseInt(versionCode, 10) || 1);
+    const cleanDev = (developerName.trim() || user.displayName || user.email?.split('@')[0] || 'Developer').slice(0, 80);
+    const cleanShort = shortDescription.trim();
+    const cleanFull = fullDescription.trim();
+    const cleanWhatsNew = whatsNew.trim().slice(0, 1500);
+
+    if (cleanTitle.length < 2 || cleanTitle.length > 80) {
+      setFormError('App title must be between 2 and 80 characters.');
+      return;
+    }
+    if (!PACKAGE_REGEX.test(cleanPkg) || cleanPkg.length < 5 || cleanPkg.length > 120) {
+      setFormError('Package name must look like com.example.myapp.');
+      return;
+    }
+    if (!VERSION_REGEX.test(cleanVer) || cleanVer.length > 32) {
+      setFormError('Version must contain only numbers, letters, dots, hyphens, or plus signs.');
+      return;
+    }
+    if (cleanShort.length < 10 || cleanShort.length > 160) {
+      setFormError('Short description must be between 10 and 160 characters.');
+      return;
+    }
+    if (cleanFull.length < 20 || cleanFull.length > 4000) {
+      setFormError('Full description must be between 20 and 4000 characters.');
+      return;
+    }
+
+    // Use uploaded APK or fallback to verifiable reference APK endpoint
+    const resolvedApkUrl =
+      apkUrl || `/api/apk-package/${encodeURIComponent(cleanPkg)}/${encodeURIComponent(cleanVer)}?title=${encodeURIComponent(cleanTitle)}`;
+    const resolvedSizeBytes = apkSizeBytes > 0 ? apkSizeBytes : 1024;
+    const resolvedSizeLabel = apkSizeLabel || '1.0 KB';
+    const resolvedIconUrl = iconUrl || '/icon.svg';
+
+    setSubmitting(true);
+    try {
+      if (editingAppId) {
+        const path = `apps/${editingAppId}`;
+        await updateDoc(doc(db, 'apps', editingAppId), {
+          title: cleanTitle,
+          version: cleanVer,
+          versionCode: parsedCode,
+          category,
+          shortDescription: cleanShort,
+          fullDescription: cleanFull,
+          whatsNew: cleanWhatsNew,
+          developerName: cleanDev,
+          iconUrl: resolvedIconUrl,
+          screenshots: screenshots.slice(0, 8),
+          apkUrl: resolvedApkUrl,
+          apkSizeBytes: resolvedSizeBytes,
+          apkSizeLabel: resolvedSizeLabel,
+          sha256: sha256.slice(0, 64),
+          minAndroid: minAndroid.trim().slice(0, 24) || 'Android 9.0+',
+          license: license.trim().slice(0, 40) || 'Proprietary',
+          featured,
+          updatedAt: serverTimestamp(),
+        }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+        setFormSuccess(`Updated ${cleanTitle} to v${cleanVer}.`);
+      } else {
+        const newRef = doc(collection(db, 'apps'));
+        const path = `apps/${newRef.id}`;
+        await setDoc(newRef, {
+          title: cleanTitle,
+          packageName: cleanPkg,
+          version: cleanVer,
+          versionCode: parsedCode,
+          category,
+          shortDescription: cleanShort,
+          fullDescription: cleanFull,
+          whatsNew: cleanWhatsNew,
+          developerId: user.uid,
+          developerName: cleanDev,
+          iconUrl: resolvedIconUrl,
+          screenshots: screenshots.slice(0, 8),
+          apkUrl: resolvedApkUrl,
+          apkSizeBytes: resolvedSizeBytes,
+          apkSizeLabel: resolvedSizeLabel,
+          sha256: sha256.slice(0, 64),
+          minAndroid: minAndroid.trim().slice(0, 24) || 'Android 9.0+',
+          license: license.trim().slice(0, 40) || 'Proprietary',
+          downloadCount: 0,
+          ratingAvg: 0,
+          ratingCount: 0,
+          featured,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch((err) => handleFirestoreError(err, OperationType.CREATE, path));
+        setFormSuccess(`Published ${cleanTitle} (v${cleanVer}) to apklong.`);
+      }
+      resetForm();
+      await onAppSaved();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to save app listing.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteApp = async (app: AppListing) => {
+    if (!isAdminUser(user)) return;
+    const path = `apps/${app.id}`;
+    try {
+      await deleteDoc(doc(db, 'apps', app.id));
+      if (editingAppId === app.id) resetForm();
+      await onAppSaved();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
+    }
+  };
+
+  return (
+    <div className="max-w-[1160px] mx-auto px-4 md:px-6 pt-6 pb-28 md:pb-16">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Admin Console
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Only admin apps appear in the store. Upload APKs, screenshots, and push updates here.
+          </p>
+        </div>
+        {editingAppId && (
+          <button
+            type="button"
+            onClick={resetForm}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+            Cancel editing
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Upload Form */}
+        <form
+          onSubmit={handleSubmit}
+          className="lg:col-span-2 rounded-2xl bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 p-5 md:p-7 space-y-5"
+        >
+          <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+              {editingAppId ? 'Update release' : 'Publish new app'}
+            </h2>
+            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+              {user.email}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                App Title *
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={80}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Nova Scanner"
+                className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Package Name *
+              </label>
+              <input
+                type="text"
+                required
+                disabled={Boolean(editingAppId)}
+                value={packageName}
+                onChange={(e) => setPackageName(e.target.value)}
+                placeholder="com.studio.novascanner"
+                className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm font-mono text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500 disabled:opacity-60"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Version *
+              </label>
+              <input
+                type="text"
+                required
+                value={version}
+                onChange={(e) => setVersion(e.target.value)}
+                placeholder="1.0.2"
+                className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm font-mono text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Version Code
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={versionCode}
+                onChange={(e) => setVersionCode(e.target.value)}
+                className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm font-mono text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500 tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Category *
+              </label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as AppCategory)}
+                className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+              >
+                {APP_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Developer / Studio Name
+              </label>
+              <input
+                type="text"
+                minLength={2}
+                maxLength={80}
+                value={developerName}
+                onChange={(e) => setDeveloperName(e.target.value)}
+                placeholder="OpenCraft Mobile"
+                className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Minimum Android
+              </label>
+              <input
+                type="text"
+                maxLength={24}
+                value={minAndroid}
+                onChange={(e) => setMinAndroid(e.target.value)}
+                placeholder="Android 9.0+"
+                className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                License
+              </label>
+              <input
+                type="text"
+                maxLength={40}
+                value={license}
+                onChange={(e) => setLicense(e.target.value)}
+                placeholder="MIT, GPL-3.0, Apache-2.0"
+                className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Short Description * (10–160 characters)
+            </label>
+            <input
+              type="text"
+              required
+              minLength={10}
+              maxLength={160}
+              value={shortDescription}
+              onChange={(e) => setShortDescription(e.target.value)}
+              placeholder="Fast offline document scanner with automatic edge detection and clean PDF export."
+              className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Full Description *
+            </label>
+            <textarea
+              required
+              rows={4}
+              minLength={20}
+              maxLength={4000}
+              value={fullDescription}
+              onChange={(e) => setFullDescription(e.target.value)}
+              placeholder="Describe key features, privacy guarantees, supported hardware, and offline capabilities..."
+              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              What's New (Changelog)
+            </label>
+            <textarea
+              rows={3}
+              maxLength={1500}
+              value={whatsNew}
+              onChange={(e) => setWhatsNew(e.target.value)}
+              placeholder="• Initial public release"
+              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          {/* Media & APK Uploads */}
+          <div className="pt-2 space-y-4">
+            {/* App Icon */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-4 rounded-xl bg-slate-50 dark:bg-[#0E1319] border border-slate-200/80 dark:border-slate-800">
+              {iconUrl ? (
+                <img
+                  src={iconUrl}
+                  alt="App icon preview"
+                  className="w-16 h-16 rounded-2xl object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-2xl bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center text-slate-400 shrink-0">
+                  <Package className="w-6 h-6" />
+                </div>
+              )}
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-slate-900 dark:text-white">
+                  App Icon (PNG / JPG / WebP)
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Recommended 512×512 square image.
+                </p>
+              </div>
+              <input
+                ref={iconInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handleIconPick}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => iconInputRef.current?.click()}
+                disabled={uploadingIcon}
+                className="h-9 px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              >
+                {uploadingIcon ? 'Uploading...' : iconUrl ? 'Replace icon' : 'Upload icon'}
+              </button>
+            </div>
+
+            {/* Screenshots */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0E1319] border border-slate-200/80 dark:border-slate-800">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <div>
+                  <p className="text-sm font-medium text-slate-900 dark:text-white">
+                    Screenshots ({screenshots.length}/8)
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Add landscape or portrait app screenshots.
+                  </p>
+                </div>
+                <input
+                  ref={shotsInputRef}
+                  type="file"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleScreenshotsPick}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => shotsInputRef.current?.click()}
+                  disabled={uploadingShots || screenshots.length >= 8}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>{uploadingShots ? 'Uploading...' : 'Add images'}</span>
+                </button>
+              </div>
+              {screenshots.length > 0 && (
+                <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+                  {screenshots.map((url, idx) => (
+                    <div key={`${url}-${idx}`} className="relative shrink-0 w-32 aspect-video rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700">
+                      <img src={url} alt={`Screenshot ${idx + 1}`} className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setScreenshots((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Remove screenshot"
+                        className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* APK Binary Upload */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0E1319] border border-dashed border-slate-300 dark:border-slate-700">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                <div className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <FileArchive className="w-5 h-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
+                    {apkFileName || 'Upload Android Package (.apk)'}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                    {apkSizeLabel
+                      ? `${apkSizeLabel} · SHA-256 verified on server`
+                      : 'Max 100 MB. Direct download URL & SHA-256 generated automatically.'}
+                  </p>
+                </div>
+                <input
+                  ref={apkInputRef}
+                  type="file"
+                  accept=".apk,application/vnd.android.package-archive"
+                  onChange={handleApkPick}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => apkInputRef.current?.click()}
+                  disabled={uploadingApk}
+                  className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingApk ? `${apkProgress}%` : apkUrl ? 'Replace .apk' : 'Choose .apk'}</span>
+                </button>
+              </div>
+              {uploadingApk && (
+                <div className="mt-3 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div className="h-full bg-emerald-500 transition-all" style={{ width: `${apkProgress}%` }} />
+                </div>
+              )}
+              {sha256 && (
+                <p className="mt-2.5 font-mono text-[11px] text-slate-500 dark:text-slate-400 break-all">
+                  SHA-256: {sha256}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={featured}
+              onChange={(e) => setFeatured(e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+            />
+            <span>Feature this app on the store showcase</span>
+          </label>
+
+          {formError && (
+            <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">{formError}</p>
+          )}
+          {formSuccess && (
+            <p className="inline-flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+              <CheckCircle2 className="w-4 h-4" />
+              {formSuccess}
+            </p>
+          )}
+
+          <div className="pt-2 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={resetForm}
+              className="h-11 px-5 rounded-lg border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              Reset
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || uploadingApk || uploadingIcon || uploadingShots}
+              className="h-11 px-6 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400 text-white text-sm font-semibold disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {submitting ? 'Saving...' : editingAppId ? 'Save update' : 'Publish app'}
+            </button>
+          </div>
+        </form>
+
+        {/* Published Apps Sidebar */}
+        <aside className="rounded-2xl bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 p-5 h-fit">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+            Your published apps ({myApps.length})
+          </h2>
+          {myApps.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+              Apps you publish from this account will appear here so you can upload new versions or remove old builds.
+            </p>
+          ) : (
+            <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
+              {myApps.map((app) => (
+                <div key={app.id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onOpenApp(app)}
+                    className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+                  >
+                    <AppIcon app={app} size="sm" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                        {app.title}
+                      </p>
+                      <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
+                        v{app.version} · {app.apkSizeLabel}
+                      </p>
+                    </div>
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => loadForEdit(app)}
+                      aria-label={`Edit ${app.title}`}
+                      className="p-2 rounded-lg text-slate-500 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteApp(app)}
+                      aria-label={`Delete ${app.title}`}
+                      className="p-2 rounded-lg text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

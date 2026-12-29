@@ -1,0 +1,6 @@
+{
+  "name": "APKForge",
+  "description": "Open app store and Android APK sharing platform with developer uploads, verified package metadata, ratings, reviews, and offline-ready PWA installation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
