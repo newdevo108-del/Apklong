@@ -14,6 +14,8 @@ export interface UploadedImageMeta {
   sizeLabel: string;
 }
 
+const LOCAL_DOWNLOADS_KEY = 'apklong_downloads';
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const kb = bytes / 1024;
@@ -27,6 +29,22 @@ export function formatCount(num: number): string {
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
   if (num >= 1_000) return `${(num / 1_000).toFixed(num >= 10_000 ? 0 : 1)}K`;
   return num.toLocaleString();
+}
+
+export async function computeFileSha256(file: File): Promise<string> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    return '';
+  }
+  const buffer = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function isStaticHosting(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.hostname.endsWith('.github.io');
 }
 
 export function uploadApkFile(
@@ -47,6 +65,10 @@ export function uploadApkFile(
     });
 
     xhr.onload = () => {
+      if (xhr.status === 404 || xhr.status === 405) {
+        reject(new Error('STATIC_HOST'));
+        return;
+      }
       try {
         const data = JSON.parse(xhr.responseText);
         if (xhr.status >= 200 && xhr.status < 300) {
@@ -55,11 +77,11 @@ export function uploadApkFile(
           reject(new Error(data.error || 'Failed to upload APK file.'));
         }
       } catch {
-        reject(new Error('Unexpected response while uploading APK.'));
+        reject(new Error('STATIC_HOST'));
       }
     };
 
-    xhr.onerror = () => reject(new Error('Network error while uploading APK.'));
+    xhr.onerror = () => reject(new Error('STATIC_HOST'));
     xhr.send(formData);
   });
 }
@@ -68,10 +90,24 @@ export async function uploadImageFile(file: File): Promise<UploadedImageMeta> {
   const formData = new FormData();
   formData.append('image', file);
 
-  const response = await fetch('/api/upload/image', {
-    method: 'POST',
-    body: formData,
-  });
+  let response: Response;
+  try {
+    response = await fetch('/api/upload/image', {
+      method: 'POST',
+      body: formData,
+    });
+  } catch {
+    throw new Error('STATIC_HOST');
+  }
+
+  if (response.status === 404 || response.status === 405) {
+    throw new Error('STATIC_HOST');
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error('STATIC_HOST');
+  }
 
   const data = await response.json();
   if (!response.ok) {
@@ -85,46 +121,70 @@ export async function downloadApkWithProgress(
   suggestedFilename: string,
   onProgress: (percent: number, loadedBytes: number, totalBytes: number) => void
 ): Promise<{ sha256?: string; sizeBytes: number }> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error('Download failed. The APK file could not be retrieved.');
-  }
+  const isExternal = /^https?:\/\//i.test(url) && !url.startsWith(window.location.origin);
 
-  const contentLengthHeader = response.headers.get('Content-Length');
-  const totalBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : 0;
-  const sha256Header = response.headers.get('X-APK-SHA256') || undefined;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error('Download failed. The APK file could not be retrieved.');
+    }
 
-  if (!response.body) {
-    const blob = await response.blob();
-    triggerBrowserDownload(blob, suggestedFilename);
-    onProgress(100, blob.size, blob.size);
-    return { sha256: sha256Header, sizeBytes: blob.size };
-  }
+    const contentLengthHeader = response.headers.get('Content-Length');
+    const totalBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : 0;
+    const sha256Header = response.headers.get('X-APK-SHA256') || undefined;
 
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let loadedBytes = 0;
+    if (!response.body) {
+      const blob = await response.blob();
+      triggerBrowserDownload(blob, suggestedFilename);
+      onProgress(100, blob.size, blob.size);
+      return { sha256: sha256Header, sizeBytes: blob.size };
+    }
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      chunks.push(value);
-      loadedBytes += value.length;
-      if (totalBytes > 0) {
-        onProgress(Math.min(99, Math.round((loadedBytes / totalBytes) * 100)), loadedBytes, totalBytes);
-      } else {
-        onProgress(50, loadedBytes, loadedBytes);
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let loadedBytes = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        loadedBytes += value.length;
+        if (totalBytes > 0) {
+          onProgress(Math.min(99, Math.round((loadedBytes / totalBytes) * 100)), loadedBytes, totalBytes);
+        } else {
+          onProgress(50, loadedBytes, loadedBytes);
+        }
       }
     }
-  }
 
-  const blob = new Blob(chunks as BlobPart[], {
-    type: 'application/vnd.android.package-archive',
-  });
-  triggerBrowserDownload(blob, suggestedFilename);
-  onProgress(100, loadedBytes, totalBytes || loadedBytes);
-  return { sha256: sha256Header, sizeBytes: loadedBytes };
+    const blob = new Blob(chunks as BlobPart[], {
+      type: 'application/vnd.android.package-archive',
+    });
+    triggerBrowserDownload(blob, suggestedFilename);
+    onProgress(100, loadedBytes, totalBytes || loadedBytes);
+    return { sha256: sha256Header, sizeBytes: loadedBytes };
+  } catch (err) {
+    // External hosts like GitHub Releases redirect to objects.githubusercontent.com where
+    // cross-origin fetch() may be blocked by CORS; fall back to direct browser download.
+    if (isExternal) {
+      triggerDirectDownload(url, suggestedFilename);
+      onProgress(100, 0, 0);
+      return { sizeBytes: 0 };
+    }
+    throw err;
+  }
+}
+
+function triggerDirectDownload(url: string, filename: string) {
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener noreferrer';
+  anchor.target = '_blank';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
 }
 
 function triggerBrowserDownload(blob: Blob, filename: string) {
@@ -138,25 +198,65 @@ function triggerBrowserDownload(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
-export async function fetchServerDownloads(): Promise<Record<string, number>> {
+function readLocalDownloads(): Record<string, number> {
   try {
-    const res = await fetch('/api/downloads');
-    if (!res.ok) return {};
-    return (await res.json()) as Record<string, number>;
+    const raw = localStorage.getItem(LOCAL_DOWNLOADS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
 }
 
+function writeLocalDownloads(counts: Record<string, number>) {
+  try {
+    localStorage.setItem(LOCAL_DOWNLOADS_KEY, JSON.stringify(counts));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function fetchServerDownloads(): Promise<Record<string, number>> {
+  if (isStaticHosting()) {
+    return readLocalDownloads();
+  }
+  try {
+    const res = await fetch('/api/downloads');
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) {
+      return readLocalDownloads();
+    }
+    return (await res.json()) as Record<string, number>;
+  } catch {
+    return readLocalDownloads();
+  }
+}
+
 export async function recordServerDownload(appId: string): Promise<number | null> {
+  if (isStaticHosting()) {
+    const counts = readLocalDownloads();
+    counts[appId] = (counts[appId] || 0) + 1;
+    writeLocalDownloads(counts);
+    return counts[appId];
+  }
   try {
     const res = await fetch(`/api/downloads/${encodeURIComponent(appId)}`, {
       method: 'POST',
     });
-    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) {
+      const counts = readLocalDownloads();
+      counts[appId] = (counts[appId] || 0) + 1;
+      writeLocalDownloads(counts);
+      return counts[appId];
+    }
     const data = await res.json();
     return typeof data.count === 'number' ? data.count : null;
   } catch {
-    return null;
+    const counts = readLocalDownloads();
+    counts[appId] = (counts[appId] || 0) + 1;
+    writeLocalDownloads(counts);
+    return counts[appId];
   }
 }

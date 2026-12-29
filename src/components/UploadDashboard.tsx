@@ -21,7 +21,13 @@ import {
 } from 'firebase/firestore';
 import { ADMIN_EMAIL, isAdminUser } from '../lib/admin';
 import { db, handleFirestoreError } from '../lib/firebase';
-import { uploadApkFile, uploadImageFile } from '../lib/storage';
+import {
+  computeFileSha256,
+  formatBytes,
+  isStaticHosting,
+  uploadApkFile,
+  uploadImageFile,
+} from '../lib/storage';
 import {
   APP_CATEGORIES,
   OperationType,
@@ -67,11 +73,13 @@ export function UploadDashboard({
 
   const [iconUrl, setIconUrl] = useState('');
   const [screenshots, setScreenshots] = useState<string[]>([]);
+  const [screenshotUrlDraft, setScreenshotUrlDraft] = useState('');
   const [apkUrl, setApkUrl] = useState('');
   const [apkSizeBytes, setApkSizeBytes] = useState(0);
   const [apkSizeLabel, setApkSizeLabel] = useState('');
   const [sha256, setSha256] = useState('');
   const [apkFileName, setApkFileName] = useState('');
+  const [staticUploadNotice, setStaticUploadNotice] = useState('');
 
   const [uploadingIcon, setUploadingIcon] = useState(false);
   const [uploadingShots, setUploadingShots] = useState(false);
@@ -128,11 +136,13 @@ export function UploadDashboard({
     setFeatured(false);
     setIconUrl('');
     setScreenshots([]);
+    setScreenshotUrlDraft('');
     setApkUrl('');
     setApkSizeBytes(0);
     setApkSizeLabel('');
     setSha256('');
     setApkFileName('');
+    setStaticUploadNotice('');
     setApkProgress(0);
     setFormError('');
   };
@@ -167,12 +177,19 @@ export function UploadDashboard({
     const file = e.target.files?.[0];
     if (!file) return;
     setFormError('');
+    setStaticUploadNotice('');
     setUploadingIcon(true);
     try {
       const meta = await uploadImageFile(file);
       setIconUrl(meta.url);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Icon upload failed.');
+      if (err instanceof Error && err.message === 'STATIC_HOST') {
+        setStaticUploadNotice(
+          'On GitHub Pages static hosting, upload your icon image to GitHub or an HTTPS host and paste its direct URL below.'
+        );
+      } else {
+        setFormError(err instanceof Error ? err.message : 'Icon upload failed.');
+      }
     } finally {
       setUploadingIcon(false);
       if (iconInputRef.current) iconInputRef.current.value = '';
@@ -188,6 +205,7 @@ export function UploadDashboard({
       return;
     }
     setFormError('');
+    setStaticUploadNotice('');
     setUploadingShots(true);
     try {
       const toUpload = files.slice(0, remaining);
@@ -198,11 +216,33 @@ export function UploadDashboard({
       }
       setScreenshots((prev) => [...prev, ...uploadedUrls].slice(0, 8));
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Screenshot upload failed.');
+      if (err instanceof Error && err.message === 'STATIC_HOST') {
+        setStaticUploadNotice(
+          'On GitHub Pages static hosting, paste direct HTTPS screenshot URLs below.'
+        );
+      } else {
+        setFormError(err instanceof Error ? err.message : 'Screenshot upload failed.');
+      }
     } finally {
       setUploadingShots(false);
       if (shotsInputRef.current) shotsInputRef.current.value = '';
     }
+  };
+
+  const handleAddScreenshotUrl = () => {
+    const trimmed = screenshotUrlDraft.trim();
+    if (!trimmed) return;
+    if (!/^https:\/\/.+/i.test(trimmed) && !trimmed.startsWith('/')) {
+      setFormError('Screenshot URL must start with https://');
+      return;
+    }
+    if (screenshots.length >= 8) {
+      setFormError('Maximum 8 screenshots allowed per app listing.');
+      return;
+    }
+    setFormError('');
+    setScreenshots((prev) => [...prev, trimmed].slice(0, 8));
+    setScreenshotUrlDraft('');
   };
 
   const handleApkPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -213,9 +253,13 @@ export function UploadDashboard({
       return;
     }
     setFormError('');
+    setStaticUploadNotice('');
     setUploadingApk(true);
     setApkProgress(0);
     try {
+      if (isStaticHosting()) {
+        throw new Error('STATIC_HOST');
+      }
       const meta = await uploadApkFile(file, setApkProgress);
       setApkUrl(meta.url);
       setApkSizeBytes(meta.sizeBytes);
@@ -223,7 +267,19 @@ export function UploadDashboard({
       setSha256(meta.sha256);
       setApkFileName(meta.originalName);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'APK upload failed.');
+      if (err instanceof Error && err.message === 'STATIC_HOST') {
+        // Compute real size & SHA-256 directly in the browser so GitHub Releases publishing is effortless
+        const digest = await computeFileSha256(file);
+        setApkFileName(file.name);
+        setApkSizeBytes(file.size);
+        setApkSizeLabel(formatBytes(file.size));
+        setSha256(digest);
+        setStaticUploadNotice(
+          'Size and SHA-256 computed locally. Upload this .apk to GitHub Releases and paste its direct https:// download URL below.'
+        );
+      } else {
+        setFormError(err instanceof Error ? err.message : 'APK upload failed.');
+      }
     } finally {
       setUploadingApk(false);
       if (apkInputRef.current) apkInputRef.current.value = '';
@@ -270,12 +326,27 @@ export function UploadDashboard({
       return;
     }
 
-    // Use uploaded APK or fallback to verifiable reference APK endpoint
+    const cleanApkUrl = apkUrl.trim();
+    const cleanIconUrl = iconUrl.trim();
+    if (cleanApkUrl && !/^https:\/\/.+/i.test(cleanApkUrl) && !cleanApkUrl.startsWith('/')) {
+      setFormError('APK Download URL must start with https:// (for example a GitHub Releases link).');
+      return;
+    }
+    if (isStaticHosting() && !cleanApkUrl) {
+      setFormError('Please paste your direct GitHub Releases .apk HTTPS download URL.');
+      return;
+    }
+    if (cleanIconUrl && !/^https:\/\/.+/i.test(cleanIconUrl) && !cleanIconUrl.startsWith('/')) {
+      setFormError('Icon URL must start with https://');
+      return;
+    }
+
+    const fallbackIcon = new URL('./icon.svg', window.location.href).href;
     const resolvedApkUrl =
-      apkUrl || `/api/apk-package/${encodeURIComponent(cleanPkg)}/${encodeURIComponent(cleanVer)}?title=${encodeURIComponent(cleanTitle)}`;
+      cleanApkUrl || `/api/apk-package/${encodeURIComponent(cleanPkg)}/${encodeURIComponent(cleanVer)}?title=${encodeURIComponent(cleanTitle)}`;
     const resolvedSizeBytes = apkSizeBytes > 0 ? apkSizeBytes : 1024;
-    const resolvedSizeLabel = apkSizeLabel || '1.0 KB';
-    const resolvedIconUrl = iconUrl || '/icon.svg';
+    const resolvedSizeLabel = apkSizeLabel.trim() || formatBytes(resolvedSizeBytes);
+    const resolvedIconUrl = cleanIconUrl || fallbackIcon;
 
     setSubmitting(true);
     try {
@@ -561,52 +632,61 @@ export function UploadDashboard({
           {/* Media & APK Uploads */}
           <div className="pt-2 space-y-4">
             {/* App Icon */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-4 rounded-xl bg-slate-50 dark:bg-[#0E1319] border border-slate-200/80 dark:border-slate-800">
-              {iconUrl ? (
-                <img
-                  src={iconUrl}
-                  alt="App icon preview"
-                  className="w-16 h-16 rounded-2xl object-cover shrink-0 border border-slate-200 dark:border-slate-700"
-                />
-              ) : (
-                <div className="w-16 h-16 rounded-2xl bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center text-slate-400 shrink-0">
-                  <Package className="w-6 h-6" />
+            <div className="space-y-3 p-4 rounded-xl bg-slate-50 dark:bg-[#0E1319] border border-slate-200/80 dark:border-slate-800">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                {iconUrl ? (
+                  <img
+                    src={iconUrl}
+                    alt="App icon preview"
+                    className="w-16 h-16 rounded-2xl object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                  />
+                ) : (
+                  <div className="w-16 h-16 rounded-2xl bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center text-slate-400 shrink-0">
+                    <Package className="w-6 h-6" />
+                  </div>
+                )}
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium text-slate-900 dark:text-white">
+                    App Icon (PNG / JPG / WebP or URL)
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Recommended 512×512 square image.
+                  </p>
                 </div>
-              )}
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-slate-900 dark:text-white">
-                  App Icon (PNG / JPG / WebP)
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Recommended 512×512 square image.
-                </p>
+                <input
+                  ref={iconInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleIconPick}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => iconInputRef.current?.click()}
+                  disabled={uploadingIcon}
+                  className="h-9 px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                >
+                  {uploadingIcon ? 'Uploading...' : iconUrl ? 'Replace file' : 'Upload file'}
+                </button>
               </div>
               <input
-                ref={iconInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={handleIconPick}
-                className="hidden"
+                type="url"
+                value={iconUrl}
+                onChange={(e) => setIconUrl(e.target.value)}
+                placeholder="Or paste direct HTTPS icon URL (https://...)"
+                className="w-full h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
               />
-              <button
-                type="button"
-                onClick={() => iconInputRef.current?.click()}
-                disabled={uploadingIcon}
-                className="h-9 px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-              >
-                {uploadingIcon ? 'Uploading...' : iconUrl ? 'Replace icon' : 'Upload icon'}
-              </button>
             </div>
 
             {/* Screenshots */}
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0E1319] border border-slate-200/80 dark:border-slate-800">
-              <div className="flex items-center justify-between gap-3 mb-3">
+            <div className="space-y-3 p-4 rounded-xl bg-slate-50 dark:bg-[#0E1319] border border-slate-200/80 dark:border-slate-800">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-medium text-slate-900 dark:text-white">
                     Screenshots ({screenshots.length}/8)
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Add landscape or portrait app screenshots.
+                    Upload files or paste HTTPS screenshot URLs.
                   </p>
                 </div>
                 <input
@@ -624,7 +704,30 @@ export function UploadDashboard({
                   className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
                 >
                   <ImagePlus className="w-3.5 h-3.5" />
-                  <span>{uploadingShots ? 'Uploading...' : 'Add images'}</span>
+                  <span>{uploadingShots ? 'Uploading...' : 'Add files'}</span>
+                </button>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={screenshotUrlDraft}
+                  onChange={(e) => setScreenshotUrlDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddScreenshotUrl();
+                    }
+                  }}
+                  placeholder="https://raw.githubusercontent.com/.../screen1.png"
+                  className="flex-1 h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddScreenshotUrl}
+                  disabled={screenshots.length >= 8 || !screenshotUrlDraft.trim()}
+                  className="h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  Add URL
                 </button>
               </div>
               {screenshots.length > 0 && (
@@ -646,20 +749,20 @@ export function UploadDashboard({
               )}
             </div>
 
-            {/* APK Binary Upload */}
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0E1319] border border-dashed border-slate-300 dark:border-slate-700">
+            {/* APK Binary Upload or GitHub Releases URL */}
+            <div className="space-y-3 p-4 rounded-xl bg-slate-50 dark:bg-[#0E1319] border border-dashed border-slate-300 dark:border-slate-700">
               <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                 <div className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <FileArchive className="w-5 h-5" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
-                    {apkFileName || 'Upload Android Package (.apk)'}
+                    {apkFileName || 'Android Package (.apk)'}
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                     {apkSizeLabel
-                      ? `${apkSizeLabel} · SHA-256 verified on server`
-                      : 'Max 100 MB. Direct download URL & SHA-256 generated automatically.'}
+                      ? `${apkSizeLabel} · SHA-256 ${sha256 ? 'verified' : 'pending'}`
+                      : 'Choose .apk to inspect SHA-256 locally, or paste a GitHub Releases URL.'}
                   </p>
                 </div>
                 <input
@@ -676,17 +779,38 @@ export function UploadDashboard({
                   className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  <span>{uploadingApk ? `${apkProgress}%` : apkUrl ? 'Replace .apk' : 'Choose .apk'}</span>
+                  <span>{uploadingApk ? `${apkProgress}%` : apkFileName ? 'Replace .apk' : 'Choose .apk'}</span>
                 </button>
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="url"
+                  value={apkUrl}
+                  onChange={(e) => setApkUrl(e.target.value)}
+                  placeholder="https://github.com/user/repo/releases/download/v1.0/app.apk"
+                  className="sm:col-span-2 h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+                />
+                <input
+                  type="text"
+                  value={apkSizeLabel}
+                  onChange={(e) => setApkSizeLabel(e.target.value)}
+                  placeholder="Size (e.g. 24 MB)"
+                  className="h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+                />
+              </div>
               {uploadingApk && (
-                <div className="mt-3 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                   <div className="h-full bg-emerald-500 transition-all" style={{ width: `${apkProgress}%` }} />
                 </div>
               )}
               {sha256 && (
-                <p className="mt-2.5 font-mono text-[11px] text-slate-500 dark:text-slate-400 break-all">
+                <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 break-all">
                   SHA-256: {sha256}
+                </p>
+              )}
+              {staticUploadNotice && (
+                <p className="text-xs text-amber-700 dark:text-amber-300 leading-relaxed">
+                  {staticUploadNotice}
                 </p>
               )}
             </div>
