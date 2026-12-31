@@ -11,6 +11,7 @@ interface TopNavProps {
   isDark: boolean;
   onToggleTheme: () => void;
   user: User | null;
+  isAdmin: boolean;
 }
 
 export function TopNav({
@@ -21,11 +22,12 @@ export function TopNav({
   isDark,
   onToggleTheme,
   user,
+  isAdmin,
 }: TopNavProps) {
   const navItems: { id: ViewTab; label: string }[] = [
     { id: 'home', label: 'Discover' },
     { id: 'categories', label: 'Categories' },
-    { id: 'upload', label: 'Upload' },
+    ...(isAdmin ? [{ id: 'upload' as ViewTab, label: 'Upload' }] : []),
     { id: 'profile', label: 'Profile' },
   ];
 
@@ -108,14 +110,16 @@ export function TopNav({
             {isDark ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => onSelectTab('upload')}
-            className="hidden md:inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-slate-900 dark:bg-emerald-500 text-white dark:text-slate-950 text-sm font-medium hover:bg-slate-800 dark:hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Upload className="w-4 h-4 shrink-0" />
-            <span>Admin Upload</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => onSelectTab('upload')}
+              className="hidden md:inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-slate-900 dark:bg-emerald-500 text-white dark:text-slate-950 text-sm font-medium hover:bg-slate-800 dark:hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Upload className="w-4 h-4 shrink-0" />
+              <span>Admin Upload</span>
+            </button>
+          )}
 
           <button
             type="button"

@@ -179,10 +179,18 @@ function StoreContent() {
     [allApps, getDownloads]
   );
 
+  const isAdmin = useMemo(() => isAdminUser(user), [user]);
+
   const myApps = useMemo(
-    () => (isAdminUser(user) ? firestoreApps : []),
-    [firestoreApps, user]
+    () => (isAdmin ? firestoreApps : []),
+    [firestoreApps, isAdmin]
   );
+
+  useEffect(() => {
+    if (!isAdmin && activeTab === 'upload') {
+      setActiveTab('home');
+    }
+  }, [isAdmin, activeTab]);
 
   const filteredApps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -218,6 +226,11 @@ function StoreContent() {
 
   const handleSelectTab = (tab: ViewTab) => {
     setSelectedApp(null);
+    if (tab === 'upload' && !isAdmin) {
+      setActiveTab('home');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -278,6 +291,7 @@ function StoreContent() {
         isDark={isDark}
         onToggleTheme={() => setIsDark((d) => !d)}
         user={user}
+        isAdmin={isAdmin}
       />
 
       <main className="flex-1">
@@ -290,7 +304,7 @@ function StoreContent() {
             user={user}
             onRequestAuth={() => handleSelectTab('profile')}
           />
-        ) : activeTab === 'upload' ? (
+        ) : activeTab === 'upload' && isAdmin ? (
           <UploadDashboard
             user={user}
             myApps={myApps}
@@ -481,25 +495,31 @@ function StoreContent() {
                       className="absolute inset-0 bg-gradient-to-t from-[#090D12]/95 via-[#090D12]/70 to-[#090D12]/30 md:bg-gradient-to-r md:from-[#090D12]/95 md:via-[#090D12]/75 md:to-transparent"
                     />
                     <div className="relative z-10 w-full p-6 md:p-10 max-w-xl">
-                      <p className="text-xs font-medium text-emerald-400 mb-2">
-                        Official Admin Releases
-                      </p>
+                      {isAdmin && (
+                        <p className="text-xs font-medium text-emerald-400 mb-2">
+                          Official Admin Releases
+                        </p>
+                      )}
                       <h1 className="text-3xl md:text-5xl font-bold tracking-tight text-white [text-wrap:balance]">
                         apklong
                       </h1>
                       <p className="mt-2.5 text-sm md:text-base text-slate-200/90 leading-relaxed">
-                        Only apps uploaded by the store administrator are published here.
+                        {isAdmin
+                          ? 'Only apps uploaded by the store administrator are published here.'
+                          : 'Verified Android APK releases, ready to download and install.'}
                       </p>
-                      <div className="mt-6">
-                        <button
-                          type="button"
-                          onClick={() => handleSelectTab('upload')}
-                          className="inline-flex items-center gap-2 h-11 px-6 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
-                        >
-                          <Upload className="w-4 h-4" />
-                          <span>Open Admin Console</span>
-                        </button>
-                      </div>
+                      {isAdmin && (
+                        <div className="mt-6">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectTab('upload')}
+                            className="inline-flex items-center gap-2 h-11 px-6 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
+                          >
+                            <Upload className="w-4 h-4" />
+                            <span>Open Admin Console</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </section>
                 )}
@@ -623,22 +643,28 @@ function StoreContent() {
                     <div className="rounded-2xl bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 py-14 px-6 text-center">
                       <p className="text-base font-semibold text-slate-900 dark:text-white">
                         {allApps.length === 0
-                          ? 'No admin apps published yet'
+                          ? isAdmin
+                            ? 'No admin apps published yet'
+                            : 'No apps published yet'
                           : 'No matching apps found'}
                       </p>
                       <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
                         {allApps.length === 0
-                          ? 'Sign in with the admin account to upload your first APK release.'
+                          ? isAdmin
+                            ? 'Upload your first APK release to publish it to the store.'
+                            : 'Check back soon for new releases.'
                           : 'Try clearing your search or switching category filters.'}
                       </p>
                       {allApps.length === 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => handleSelectTab('upload')}
-                          className="mt-5 h-10 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 text-white text-sm font-medium cursor-pointer"
-                        >
-                          Upload first app
-                        </button>
+                        isAdmin ? (
+                          <button
+                            type="button"
+                            onClick={() => handleSelectTab('upload')}
+                            className="mt-5 h-10 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 text-white text-sm font-medium cursor-pointer"
+                          >
+                            Upload first app
+                          </button>
+                        ) : null
                       ) : (
                         <button
                           type="button"
@@ -683,13 +709,15 @@ function StoreContent() {
             >
               Categories
             </button>
-            <button
-              type="button"
-              onClick={() => handleSelectTab('upload')}
-              className="hover:text-slate-900 dark:hover:text-white cursor-pointer"
-            >
-              Admin Console
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => handleSelectTab('upload')}
+                className="hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              >
+                Admin Console
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleSelectTab('profile')}
@@ -701,7 +729,7 @@ function StoreContent() {
         </div>
       </footer>
 
-      <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
+      <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} isAdmin={isAdmin} />
       <OfflineIndicator />
     </div>
   );

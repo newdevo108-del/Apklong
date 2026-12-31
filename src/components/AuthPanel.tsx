@@ -13,8 +13,8 @@ interface AuthPanelProps {
 }
 
 export function AuthPanel({
-  heading = 'Developer Sign In',
-  subheading = 'Sign in to publish Android APKs, push release updates, and post verified reviews. Browsing and downloading remain open to everyone.',
+  heading = 'Sign In',
+  subheading = 'Sign in to manage your profile and post reviews. Browsing and downloading remain open to everyone.',
   onSuccess,
 }: AuthPanelProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -38,6 +38,11 @@ export function AuthPanel({
         setError('Sign-in popup was closed before completing.');
       } else if (code === 'auth/popup-blocked') {
         setError('Browser blocked the sign-in popup. Please allow popups for this site.');
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setError(
+          `Domain "${host}" is not authorized in Firebase Authentication. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`
+        );
       } else {
         setError(err instanceof Error ? err.message : 'Google sign-in failed.');
       }

@@ -208,7 +208,9 @@ export function ProfileView({
 
               <div className="pt-1 flex items-center justify-between gap-3">
                 <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  {myApps.length} published app{myApps.length === 1 ? '' : 's'}
+                  {isAdminUser(user)
+                    ? `${myApps.length} published app${myApps.length === 1 ? '' : 's'}`
+                    : ''}
                 </span>
                 <button
                   type="submit"
@@ -236,7 +238,7 @@ export function ProfileView({
                 </button>
               ) : (
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Member account. You can browse, download APKs, and post reviews on admin apps.
+                  Member account. You can browse, download APKs, and post reviews on published apps.
                 </p>
               )}
             </div>

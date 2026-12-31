@@ -19,7 +19,7 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { ADMIN_EMAIL, isAdminUser } from '../lib/admin';
+import { isAdminUser } from '../lib/admin';
 import { db, handleFirestoreError } from '../lib/firebase';
 import {
   computeFileSha256,
@@ -79,7 +79,9 @@ export function UploadDashboard({
   const [apkSizeLabel, setApkSizeLabel] = useState('');
   const [sha256, setSha256] = useState('');
   const [apkFileName, setApkFileName] = useState('');
-  const [staticUploadNotice, setStaticUploadNotice] = useState('');
+  const [iconNotice, setIconNotice] = useState('');
+  const [shotsNotice, setShotsNotice] = useState('');
+  const [apkNotice, setApkNotice] = useState('');
 
   const [uploadingIcon, setUploadingIcon] = useState(false);
   const [uploadingShots, setUploadingShots] = useState(false);
@@ -95,7 +97,7 @@ export function UploadDashboard({
       <div className="max-w-[1120px] mx-auto px-4 md:px-6 py-10 pb-28 md:py-14">
         <AuthPanel
           heading="Admin Sign In"
-          subheading={`Only the store administrator (${ADMIN_EMAIL}) can publish, update, or delete apps. Sign in with your verified admin account to continue.`}
+          subheading="Only the store administrator can publish, update, or delete apps. Sign in with your verified admin account to continue."
         />
       </div>
     );
@@ -112,7 +114,7 @@ export function UploadDashboard({
             Admin access required
           </h1>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Publishing and managing APKs is restricted to the store administrator ({ADMIN_EMAIL}).
+            Publishing and managing APKs is restricted to the store administrator.
             You are signed in as <span className="font-mono">{user.email || 'unknown'}</span>.
           </p>
         </div>
@@ -142,7 +144,9 @@ export function UploadDashboard({
     setApkSizeLabel('');
     setSha256('');
     setApkFileName('');
-    setStaticUploadNotice('');
+    setIconNotice('');
+    setShotsNotice('');
+    setApkNotice('');
     setApkProgress(0);
     setFormError('');
   };
@@ -177,15 +181,15 @@ export function UploadDashboard({
     const file = e.target.files?.[0];
     if (!file) return;
     setFormError('');
-    setStaticUploadNotice('');
+    setIconNotice('');
     setUploadingIcon(true);
     try {
       const meta = await uploadImageFile(file);
       setIconUrl(meta.url);
     } catch (err) {
       if (err instanceof Error && err.message === 'STATIC_HOST') {
-        setStaticUploadNotice(
-          'On GitHub Pages static hosting, upload your icon image to GitHub or an HTTPS host and paste its direct URL below.'
+        setIconNotice(
+          'GitHub Pages cannot store image files directly. Upload the icon to GitHub or an HTTPS host and paste its URL above.'
         );
       } else {
         setFormError(err instanceof Error ? err.message : 'Icon upload failed.');
@@ -205,7 +209,7 @@ export function UploadDashboard({
       return;
     }
     setFormError('');
-    setStaticUploadNotice('');
+    setShotsNotice('');
     setUploadingShots(true);
     try {
       const toUpload = files.slice(0, remaining);
@@ -217,8 +221,8 @@ export function UploadDashboard({
       setScreenshots((prev) => [...prev, ...uploadedUrls].slice(0, 8));
     } catch (err) {
       if (err instanceof Error && err.message === 'STATIC_HOST') {
-        setStaticUploadNotice(
-          'On GitHub Pages static hosting, paste direct HTTPS screenshot URLs below.'
+        setShotsNotice(
+          'GitHub Pages cannot store image files directly. Paste direct HTTPS screenshot URLs above.'
         );
       } else {
         setFormError(err instanceof Error ? err.message : 'Screenshot upload failed.');
@@ -253,7 +257,7 @@ export function UploadDashboard({
       return;
     }
     setFormError('');
-    setStaticUploadNotice('');
+    setApkNotice('');
     setUploadingApk(true);
     setApkProgress(0);
     try {
@@ -274,8 +278,8 @@ export function UploadDashboard({
         setApkSizeBytes(file.size);
         setApkSizeLabel(formatBytes(file.size));
         setSha256(digest);
-        setStaticUploadNotice(
-          'Size and SHA-256 computed locally. Upload this .apk to GitHub Releases and paste its direct https:// download URL below.'
+        setApkNotice(
+          'Size and SHA-256 computed locally. Upload this .apk to GitHub Releases and paste its direct https:// download URL above.'
         );
       } else {
         setFormError(err instanceof Error ? err.message : 'APK upload failed.');
@@ -426,9 +430,9 @@ export function UploadDashboard({
   };
 
   return (
-    <div className="max-w-[1160px] mx-auto px-4 md:px-6 pt-6 pb-28 md:pb-16">
+    <div className="max-w-[1160px] mx-auto px-4 md:px-6 pt-6 pb-28 md:pb-16 overflow-x-hidden">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
             Admin Console
           </h1>
@@ -452,13 +456,13 @@ export function UploadDashboard({
         {/* Upload Form */}
         <form
           onSubmit={handleSubmit}
-          className="lg:col-span-2 rounded-2xl bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 p-5 md:p-7 space-y-5"
+          className="lg:col-span-2 min-w-0 rounded-2xl bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 md:p-7 space-y-5"
         >
-          <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
               {editingAppId ? 'Update release' : 'Publish new app'}
             </h2>
-            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate max-w-full">
               {user.email}
             </span>
           </div>
@@ -674,8 +678,13 @@ export function UploadDashboard({
                 value={iconUrl}
                 onChange={(e) => setIconUrl(e.target.value)}
                 placeholder="Or paste direct HTTPS icon URL (https://...)"
-                className="w-full h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+                className="w-full min-w-0 h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
               />
+              {iconNotice && (
+                <p className="text-xs text-amber-700 dark:text-amber-300 leading-relaxed">
+                  {iconNotice}
+                </p>
+              )}
             </div>
 
             {/* Screenshots */}
@@ -707,7 +716,7 @@ export function UploadDashboard({
                   <span>{uploadingShots ? 'Uploading...' : 'Add files'}</span>
                 </button>
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2 min-w-0">
                 <input
                   type="url"
                   value={screenshotUrlDraft}
@@ -719,7 +728,7 @@ export function UploadDashboard({
                     }
                   }}
                   placeholder="https://raw.githubusercontent.com/.../screen1.png"
-                  className="flex-1 h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+                  className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
                 />
                 <button
                   type="button"
@@ -730,6 +739,11 @@ export function UploadDashboard({
                   Add URL
                 </button>
               </div>
+              {shotsNotice && (
+                <p className="text-xs text-amber-700 dark:text-amber-300 leading-relaxed">
+                  {shotsNotice}
+                </p>
+              )}
               {screenshots.length > 0 && (
                 <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
                   {screenshots.map((url, idx) => (
@@ -788,14 +802,14 @@ export function UploadDashboard({
                   value={apkUrl}
                   onChange={(e) => setApkUrl(e.target.value)}
                   placeholder="https://github.com/user/repo/releases/download/v1.0/app.apk"
-                  className="sm:col-span-2 h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+                  className="sm:col-span-2 min-w-0 h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
                 />
                 <input
                   type="text"
                   value={apkSizeLabel}
                   onChange={(e) => setApkSizeLabel(e.target.value)}
                   placeholder="Size (e.g. 24 MB)"
-                  className="h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+                  className="min-w-0 h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
                 />
               </div>
               {uploadingApk && (
@@ -808,9 +822,9 @@ export function UploadDashboard({
                   SHA-256: {sha256}
                 </p>
               )}
-              {staticUploadNotice && (
+              {apkNotice && (
                 <p className="text-xs text-amber-700 dark:text-amber-300 leading-relaxed">
-                  {staticUploadNotice}
+                  {apkNotice}
                 </p>
               )}
             </div>
@@ -855,7 +869,7 @@ export function UploadDashboard({
         </form>
 
         {/* Published Apps Sidebar */}
-        <aside className="rounded-2xl bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 p-5 h-fit">
+        <aside className="min-w-0 rounded-2xl bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 p-5 h-fit">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
             Your published apps ({myApps.length})
           </h2>
