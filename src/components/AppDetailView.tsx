@@ -129,7 +129,8 @@ export function AppDetailView({
     setTotalBytes(0);
     setDownloadError('');
 
-    const fileName = `${app.packageName}-v${app.version}.apk`;
+    const safeName = (app.packageName || app.title || 'app').replace(/[^a-zA-Z0-9._-]+/g, '-');
+    const fileName = `${safeName}-v${app.version}.apk`;
     try {
       await downloadApkWithProgress(app.apkUrl, fileName, (pct, loaded, total) => {
         setDownloadProgress(pct);

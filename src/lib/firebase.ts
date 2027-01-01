@@ -22,13 +22,14 @@ import { OperationType, type FirestoreErrorInfo } from '../types';
 const app = initializeApp(firebaseConfig);
 
 // Pass firestoreDatabaseId explicitly to target the provisioned Enterprise database.
-// Auto-detect long polling prevents WebChannel `code=unavailable` errors behind proxies/iframes.
+// Force long polling because experimentalAutoDetectLongPolling is already the default
+// in Firebase v13 and can still hang for 10s when proxies/iframes buffer WebChannel streams.
 function createFirestoreInstance(): Firestore {
   try {
     return initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );

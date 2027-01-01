@@ -48,8 +48,8 @@ service cloud.firestore {
 
     function isValidAppListing(data) {
       return data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
-        data.packageName is string && data.packageName.size() >= 5 && data.packageName.size() <= 120 &&
-        data.packageName.matches('^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$') &&
+        data.packageName is string && data.packageName.size() >= 2 && data.packageName.size() <= 120 &&
+        data.packageName.matches('^[a-zA-Z0-9][a-zA-Z0-9._\\- ]*$') &&
         data.version is string && data.version.size() >= 1 && data.version.size() <= 32 &&
         data.version.matches('^[0-9A-Za-z.\\-+]+$') &&
         data.versionCode is int && data.versionCode >= 1 &&
@@ -137,7 +137,7 @@ service cloud.firestore {
           // Action 1: Admin updates app metadata / release
           (isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'version', 'versionCode', 'category', 'shortDescription',
+              'title', 'packageName', 'version', 'versionCode', 'category', 'shortDescription',
               'fullDescription', 'whatsNew', 'developerName', 'iconUrl',
               'screenshots', 'apkUrl', 'apkSizeBytes', 'apkSizeLabel', 'sha256',
               'minAndroid', 'license', 'featured', 'updatedAt'

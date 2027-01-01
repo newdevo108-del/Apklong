@@ -44,7 +44,7 @@ interface UploadDashboardProps {
   onOpenApp: (app: AppListing) => void;
 }
 
-const PACKAGE_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
+const PACKAGE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._\- ]*$/;
 const VERSION_REGEX = /^[0-9A-Za-z.\-+]+$/;
 
 export function UploadDashboard({
@@ -313,8 +313,8 @@ export function UploadDashboard({
       setFormError('App title must be between 2 and 80 characters.');
       return;
     }
-    if (!PACKAGE_REGEX.test(cleanPkg) || cleanPkg.length < 5 || cleanPkg.length > 120) {
-      setFormError('Package name must look like com.example.myapp.');
+    if (!PACKAGE_REGEX.test(cleanPkg) || cleanPkg.length < 2 || cleanPkg.length > 120) {
+      setFormError('Package name must be 2–120 characters (letters, numbers, spaces, dots, hyphens, or underscores).');
       return;
     }
     if (!VERSION_REGEX.test(cleanVer) || cleanVer.length > 32) {
@@ -358,6 +358,7 @@ export function UploadDashboard({
         const path = `apps/${editingAppId}`;
         await updateDoc(doc(db, 'apps', editingAppId), {
           title: cleanTitle,
+          packageName: cleanPkg,
           version: cleanVer,
           versionCode: parsedCode,
           category,
@@ -491,11 +492,12 @@ export function UploadDashboard({
               <input
                 type="text"
                 required
-                disabled={Boolean(editingAppId)}
+                minLength={2}
+                maxLength={120}
                 value={packageName}
                 onChange={(e) => setPackageName(e.target.value)}
-                placeholder="com.studio.novascanner"
-                className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm font-mono text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500 disabled:opacity-60"
+                placeholder="Calculator"
+                className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
               />
             </div>
 
