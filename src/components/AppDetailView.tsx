@@ -8,10 +8,12 @@ import {
   Download,
   ExternalLink,
   HardDrive,
+  ImagePlus,
   ShieldCheck,
   Smartphone,
   Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
@@ -27,7 +29,7 @@ import {
 } from 'firebase/firestore';
 import { isAdminUser } from '../lib/admin';
 import { db, handleFirestoreError } from '../lib/firebase';
-import { downloadApkWithProgress, formatBytes, formatCount } from '../lib/storage';
+import { downloadApkWithProgress, formatBytes, formatCount, normalizeImageUrl } from '../lib/storage';
 import { INITIAL_REVIEWS } from '../data/catalog';
 import { OperationType, type AppListing, type AppReview } from '../types';
 import { AppIcon } from './AppIcon';
@@ -39,6 +41,7 @@ interface AppDetailViewProps {
   onBack: () => void;
   user: User | null;
   onRequestAuth: () => void;
+  onEditApp?: (app: AppListing) => void;
 }
 
 export function AppDetailView({
@@ -48,6 +51,7 @@ export function AppDetailView({
   onBack,
   user,
   onRequestAuth,
+  onEditApp,
 }: AppDetailViewProps) {
   const carouselRef = useRef<HTMLDivElement>(null);
   const [downloadState, setDownloadState] = useState<'idle' | 'downloading' | 'done' | 'error'>('idle');
@@ -65,11 +69,18 @@ export function AppDetailView({
   const [reviewError, setReviewError] = useState('');
   const [reviewSuccess, setReviewSuccess] = useState('');
 
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [failedShots, setFailedShots] = useState<Record<number, boolean>>({});
+  const isAdmin = isAdminUser(user);
+  const normalizedScreenshots = (app.screenshots || []).slice(0, 8).map(normalizeImageUrl).filter(Boolean);
+
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     setDownloadState('idle');
     setDownloadProgress(0);
     setDownloadError('');
+    setLightboxIndex(null);
+    setFailedShots({});
   }, [app.id]);
 
   useEffect(() => {
@@ -382,54 +393,154 @@ export function AppDetailView({
         </div>
       </section>
 
-      {/* Horizontal Swipeable Screenshot Gallery */}
-      {app.screenshots.length > 0 && (
+      {/* Horizontal Swipeable Screenshot Gallery (up to 8 images) */}
+      {(normalizedScreenshots.length > 0 || isAdmin) && (
         <section className="mt-8">
           <div className="flex items-center justify-between gap-4 mb-3">
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
-              Screenshots
-            </h2>
-            {app.screenshots.length > 1 && (
-              <div className="hidden md:flex items-center gap-1.5">
+            <div className="flex items-baseline gap-2">
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+                Screenshots
+              </h2>
+              <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                {normalizedScreenshots.length}/8
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {isAdmin && onEditApp && normalizedScreenshots.length < 8 && (
                 <button
                   type="button"
-                  onClick={() => scrollCarousel(-1)}
-                  aria-label="Scroll screenshots left"
-                  className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-800 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  onClick={() => onEditApp(app)}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-medium hover:bg-emerald-100 dark:hover:bg-emerald-500/20 cursor-pointer shrink-0"
                 >
-                  <ChevronLeft className="w-4 h-4" />
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>{normalizedScreenshots.length === 0 ? 'Add 8 images' : 'Add more'}</span>
                 </button>
+              )}
+              {normalizedScreenshots.length > 1 && (
+                <div className="hidden md:flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => scrollCarousel(-1)}
+                    aria-label="Scroll screenshots left"
+                    className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-800 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollCarousel(1)}
+                    aria-label="Scroll screenshots right"
+                    className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-800 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {normalizedScreenshots.length > 0 ? (
+            <div
+              ref={carouselRef}
+              className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-2"
+            >
+              {normalizedScreenshots.map((src, idx) => (
                 <button
+                  key={`${src}-${idx}`}
                   type="button"
-                  onClick={() => scrollCarousel(1)}
-                  aria-label="Scroll screenshots right"
-                  className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-800 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  onClick={() => setLightboxIndex(idx)}
+                  aria-label={`View screenshot ${idx + 1} of ${normalizedScreenshots.length}`}
+                  className="snap-start shrink-0 h-56 sm:h-68 md:h-76 min-w-[140px] max-w-[88vw] rounded-2xl overflow-hidden bg-slate-100 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 hover:border-emerald-500/60 transition-colors cursor-zoom-in flex items-center justify-center"
                 >
-                  <ChevronRight className="w-4 h-4" />
+                  {failedShots[idx] ? (
+                    <div className="px-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                      Image {idx + 1} failed to load
+                    </div>
+                  ) : (
+                    <img
+                      src={src}
+                      alt={`${app.title} screenshot ${idx + 1}`}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      onError={() => setFailedShots((prev) => ({ ...prev, [idx]: true }))}
+                      className="h-full w-auto max-w-full object-contain"
+                    />
+                  )}
                 </button>
-              </div>
-            )}
-          </div>
-          <div
-            ref={carouselRef}
-            className="flex gap-4 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-2"
-          >
-            {app.screenshots.map((src, idx) => (
-              <div
-                key={`${src}-${idx}`}
-                className="snap-start shrink-0 w-[86%] sm:w-[60%] md:w-[48%] aspect-video rounded-2xl overflow-hidden bg-slate-200 dark:bg-slate-800 border border-slate-200 dark:border-slate-800"
-              >
-                <img
-                  src={src}
-                  alt={`${app.title} screenshot ${idx + 1}`}
-                  referrerPolicy="no-referrer"
-                  loading="lazy"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {Array.from({ length: 8 }, (_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => onEditApp?.(app)}
+                  className="aspect-[9/16] max-h-48 w-full rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131920] hover:border-emerald-500 dark:hover:border-emerald-500 flex flex-col items-center justify-center gap-1.5 text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+                >
+                  <ImagePlus className="w-5 h-5" />
+                  <span className="text-xs font-medium">Image {idx + 1}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </section>
+      )}
+
+      {/* Lightbox Viewer */}
+      {lightboxIndex !== null && normalizedScreenshots[lightboxIndex] && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Screenshot preview"
+          onClick={() => setLightboxIndex(null)}
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxIndex(null)}
+            aria-label="Close preview"
+            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <span className="absolute top-5 left-1/2 -translate-x-1/2 text-xs font-mono text-white/80 tabular-nums">
+            {lightboxIndex + 1} / {normalizedScreenshots.length}
+          </span>
+          {normalizedScreenshots.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIndex((lightboxIndex - 1 + normalizedScreenshots.length) % normalizedScreenshots.length);
+                }}
+                aria-label="Previous screenshot"
+                className="absolute left-3 md:left-6 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIndex((lightboxIndex + 1) % normalizedScreenshots.length);
+                }}
+                aria-label="Next screenshot"
+                className="absolute right-3 md:right-6 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            </>
+          )}
+          <img
+            src={normalizedScreenshots[lightboxIndex]}
+            alt={`${app.title} screenshot ${lightboxIndex + 1}`}
+            referrerPolicy="no-referrer"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85vh] max-w-[92vw] rounded-xl object-contain"
+          />
+        </div>
       )}
 
       {/* Two-column Details + Technical Metadata */}

@@ -58,6 +58,7 @@ function StoreContent() {
   );
   const [activeTab, setActiveTab] = useState<ViewTab>('home');
   const [selectedApp, setSelectedApp] = useState<AppListing | null>(null);
+  const [editTargetApp, setEditTargetApp] = useState<AppListing | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<AppCategory | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('trending');
@@ -303,6 +304,12 @@ function StoreContent() {
             onBack={() => setSelectedApp(null)}
             user={user}
             onRequestAuth={() => handleSelectTab('profile')}
+            onEditApp={(appToEdit) => {
+              setEditTargetApp(appToEdit);
+              setSelectedApp(null);
+              setActiveTab('upload');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         ) : activeTab === 'upload' && isAdmin ? (
           <UploadDashboard
@@ -310,6 +317,8 @@ function StoreContent() {
             myApps={myApps}
             onAppSaved={loadFirestoreApps}
             onOpenApp={handleOpenApp}
+            initialEditApp={editTargetApp}
+            onClearInitialEdit={() => setEditTargetApp(null)}
           />
         ) : activeTab === 'profile' ? (
           <ProfileView

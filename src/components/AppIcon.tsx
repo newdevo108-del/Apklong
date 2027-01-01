@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Camera,
   Compass,
@@ -11,6 +11,7 @@ import {
   Terminal,
   Wallet,
 } from 'lucide-react';
+import { normalizeImageUrl } from '../lib/storage';
 import type { AppListing } from '../types';
 
 interface AppIconProps {
@@ -54,16 +55,21 @@ function renderGlyph(glyph: NonNullable<AppListing['iconTheme']>['glyph'], class
 }
 
 export function AppIcon({ app, size = 'md', className = '' }: AppIconProps) {
+  const resolvedIconUrl = normalizeImageUrl(app.iconUrl);
   const [failed, setFailed] = useState(false);
   const dims = SIZE_CLASSES[size];
 
-  if (app.iconUrl && !failed) {
+  useEffect(() => {
+    setFailed(false);
+  }, [resolvedIconUrl]);
+
+  if (resolvedIconUrl && !failed) {
     return (
       <div
         className={`${dims.box} ${dims.radius} overflow-hidden shrink-0 bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/60 ${className}`}
       >
         <img
-          src={app.iconUrl}
+          src={resolvedIconUrl}
           alt={`${app.title} app icon`}
           referrerPolicy="no-referrer"
           loading="lazy"

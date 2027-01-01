@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   CheckCircle2,
@@ -25,6 +25,7 @@ import {
   computeFileSha256,
   formatBytes,
   isStaticHosting,
+  normalizeImageUrl,
   uploadApkFile,
   uploadImageFile,
 } from '../lib/storage';
@@ -42,6 +43,8 @@ interface UploadDashboardProps {
   myApps: AppListing[];
   onAppSaved: () => Promise<void>;
   onOpenApp: (app: AppListing) => void;
+  initialEditApp?: AppListing | null;
+  onClearInitialEdit?: () => void;
 }
 
 const PACKAGE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._\- ]*$/;
@@ -52,6 +55,8 @@ export function UploadDashboard({
   myApps,
   onAppSaved,
   onOpenApp,
+  initialEditApp,
+  onClearInitialEdit,
 }: UploadDashboardProps) {
   const iconInputRef = useRef<HTMLInputElement>(null);
   const shotsInputRef = useRef<HTMLInputElement>(null);
@@ -91,6 +96,33 @@ export function UploadDashboard({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
+
+  useEffect(() => {
+    if (!initialEditApp) return;
+    setEditingAppId(initialEditApp.id);
+    setTitle(initialEditApp.title);
+    setPackageName(initialEditApp.packageName);
+    setVersion(initialEditApp.version);
+    setVersionCode(String(initialEditApp.versionCode));
+    setCategory(initialEditApp.category);
+    setDeveloperName(initialEditApp.developerName);
+    setMinAndroid(initialEditApp.minAndroid);
+    setLicense(initialEditApp.license);
+    setShortDescription(initialEditApp.shortDescription);
+    setFullDescription(initialEditApp.fullDescription);
+    setWhatsNew(initialEditApp.whatsNew);
+    setFeatured(initialEditApp.featured);
+    setIconUrl(normalizeImageUrl(initialEditApp.iconUrl));
+    setScreenshots((initialEditApp.screenshots || []).slice(0, 8).map(normalizeImageUrl));
+    setApkUrl(initialEditApp.apkUrl);
+    setApkSizeBytes(initialEditApp.apkSizeBytes);
+    setApkSizeLabel(initialEditApp.apkSizeLabel);
+    setSha256(initialEditApp.sha256);
+    setApkFileName(`${initialEditApp.packageName}-v${initialEditApp.version}.apk`);
+    setFormError('');
+    setFormSuccess('');
+    onClearInitialEdit?.();
+  }, [initialEditApp, onClearInitialEdit]);
 
   if (!user) {
     return (
@@ -165,8 +197,8 @@ export function UploadDashboard({
     setFullDescription(app.fullDescription);
     setWhatsNew(app.whatsNew);
     setFeatured(app.featured);
-    setIconUrl(app.iconUrl);
-    setScreenshots(app.screenshots || []);
+    setIconUrl(normalizeImageUrl(app.iconUrl));
+    setScreenshots((app.screenshots || []).slice(0, 8).map(normalizeImageUrl));
     setApkUrl(app.apkUrl);
     setApkSizeBytes(app.apkSizeBytes);
     setApkSizeLabel(app.apkSizeLabel);
@@ -234,18 +266,23 @@ export function UploadDashboard({
   };
 
   const handleAddScreenshotUrl = () => {
-    const trimmed = screenshotUrlDraft.trim();
-    if (!trimmed) return;
-    if (!/^https:\/\/.+/i.test(trimmed) && !trimmed.startsWith('/')) {
-      setFormError('Screenshot URL must start with https://');
+    const candidates = screenshotUrlDraft
+      .split(/[\n,\s]+/)
+      .map((s) => normalizeImageUrl(s.trim()))
+      .filter(Boolean);
+    if (candidates.length === 0) return;
+    const invalid = candidates.find((u) => !/^https:\/\/.+/i.test(u) && !u.startsWith('/'));
+    if (invalid) {
+      setFormError('Screenshot URLs must start with https:// (GitHub blob links are converted automatically).');
       return;
     }
-    if (screenshots.length >= 8) {
+    const remaining = 8 - screenshots.length;
+    if (remaining <= 0) {
       setFormError('Maximum 8 screenshots allowed per app listing.');
       return;
     }
     setFormError('');
-    setScreenshots((prev) => [...prev, trimmed].slice(0, 8));
+    setScreenshots((prev) => [...prev, ...candidates.slice(0, remaining)].slice(0, 8));
     setScreenshotUrlDraft('');
   };
 
@@ -331,7 +368,8 @@ export function UploadDashboard({
     }
 
     const cleanApkUrl = apkUrl.trim();
-    const cleanIconUrl = iconUrl.trim();
+    const cleanIconUrl = normalizeImageUrl(iconUrl);
+    const cleanScreenshots = screenshots.slice(0, 8).map(normalizeImageUrl).filter(Boolean);
     if (cleanApkUrl && !/^https:\/\/.+/i.test(cleanApkUrl) && !cleanApkUrl.startsWith('/')) {
       setFormError('APK Download URL must start with https:// (for example a GitHub Releases link).');
       return;
@@ -367,7 +405,7 @@ export function UploadDashboard({
           whatsNew: cleanWhatsNew,
           developerName: cleanDev,
           iconUrl: resolvedIconUrl,
-          screenshots: screenshots.slice(0, 8),
+          screenshots: cleanScreenshots,
           apkUrl: resolvedApkUrl,
           apkSizeBytes: resolvedSizeBytes,
           apkSizeLabel: resolvedSizeLabel,
@@ -393,7 +431,7 @@ export function UploadDashboard({
           developerId: user.uid,
           developerName: cleanDev,
           iconUrl: resolvedIconUrl,
-          screenshots: screenshots.slice(0, 8),
+          screenshots: cleanScreenshots,
           apkUrl: resolvedApkUrl,
           apkSizeBytes: resolvedSizeBytes,
           apkSizeLabel: resolvedSizeLabel,
@@ -642,8 +680,9 @@ export function UploadDashboard({
               <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                 {iconUrl ? (
                   <img
-                    src={iconUrl}
+                    src={normalizeImageUrl(iconUrl)}
                     alt="App icon preview"
+                    referrerPolicy="no-referrer"
                     className="w-16 h-16 rounded-2xl object-cover shrink-0 border border-slate-200 dark:border-slate-700"
                   />
                 ) : (
@@ -718,25 +757,19 @@ export function UploadDashboard({
                   <span>{uploadingShots ? 'Uploading...' : 'Add files'}</span>
                 </button>
               </div>
-              <div className="flex gap-2 min-w-0">
-                <input
-                  type="url"
+              <div className="flex flex-col sm:flex-row gap-2 min-w-0">
+                <textarea
+                  rows={2}
                   value={screenshotUrlDraft}
                   onChange={(e) => setScreenshotUrlDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddScreenshotUrl();
-                    }
-                  }}
-                  placeholder="https://raw.githubusercontent.com/.../screen1.png"
-                  className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
+                  placeholder="Paste up to 8 GitHub or HTTPS image URLs (one per line)"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
                 />
                 <button
                   type="button"
                   onClick={handleAddScreenshotUrl}
                   disabled={screenshots.length >= 8 || !screenshotUrlDraft.trim()}
-                  className="h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer shrink-0"
+                  className="h-9 sm:h-auto px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer shrink-0"
                 >
                   Add URL
                 </button>
@@ -746,23 +779,42 @@ export function UploadDashboard({
                   {shotsNotice}
                 </p>
               )}
-              {screenshots.length > 0 && (
-                <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
-                  {screenshots.map((url, idx) => (
-                    <div key={`${url}-${idx}`} className="relative shrink-0 w-32 aspect-video rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700">
-                      <img src={url} alt={`Screenshot ${idx + 1}`} className="w-full h-full object-cover" />
-                      <button
-                        type="button"
-                        onClick={() => setScreenshots((prev) => prev.filter((_, i) => i !== idx))}
-                        aria-label="Remove screenshot"
-                        className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                {Array.from({ length: 8 }, (_, idx) => {
+                  const url = screenshots[idx];
+                  if (url) {
+                    return (
+                      <div key={`${url}-${idx}`} className="relative aspect-[9/16] max-h-36 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-[#131920]">
+                        <img
+                          src={normalizeImageUrl(url)}
+                          alt={`Screenshot ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain"
+                        />
+                        <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono text-white">
+                          {idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setScreenshots((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label={`Remove screenshot ${idx + 1}`}
+                          className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={`slot-${idx}`}
+                      className="aspect-[9/16] max-h-36 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center justify-center text-[11px] text-slate-400"
+                    >
+                      <span>Image {idx + 1}</span>
                     </div>
-                  ))}
-                </div>
-              )}
+                  );
+                })}
+              </div>
             </div>
 
             {/* APK Binary Upload or GitHub Releases URL */}

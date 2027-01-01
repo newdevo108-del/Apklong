@@ -25,6 +25,31 @@ export function formatBytes(bytes: number): string {
   return `${(mb / 1024).toFixed(2)} GB`;
 }
 
+/**
+ * Converts GitHub web viewer URLs (`github.com/user/repo/blob/branch/path`)
+ * into direct image URLs (`raw.githubusercontent.com/user/repo/branch/path`)
+ * so icons and screenshots render in <img> tags instead of failing on HTML pages.
+ */
+export function normalizeImageUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  const ghBlobMatch = trimmed.match(
+    /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/([^?#]+)(?:[?#].*)?$/i
+  );
+  if (ghBlobMatch) {
+    const [, owner, repo, filePath] = ghBlobMatch;
+    return `https://raw.githubusercontent.com/${owner}/${repo}/${filePath}`;
+  }
+  const ghRawMatch = trimmed.match(
+    /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/raw\/([^?#]+)(?:[?#].*)?$/i
+  );
+  if (ghRawMatch) {
+    const [, owner, repo, filePath] = ghRawMatch;
+    return `https://raw.githubusercontent.com/${owner}/${repo}/${filePath}`;
+  }
+  return trimmed;
+}
+
 export function formatCount(num: number): string {
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
   if (num >= 1_000) return `${(num / 1_000).toFixed(num >= 10_000 ? 0 : 1)}K`;
