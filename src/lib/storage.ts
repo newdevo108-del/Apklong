@@ -69,7 +69,10 @@ export async function computeFileSha256(file: File): Promise<string> {
 
 export function isStaticHosting(): boolean {
   if (typeof window === 'undefined') return false;
-  return window.location.hostname.endsWith('.github.io');
+  if (window.location.hostname.endsWith('.github.io')) return true;
+  if (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:') return true;
+  const win = window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } };
+  return Boolean(win.Capacitor?.isNativePlatform?.());
 }
 
 export function uploadApkFile(
