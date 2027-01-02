@@ -40,6 +40,7 @@ export interface AppListing {
   ratingAvg: number;
   ratingCount: number;
   featured: boolean;
+  published?: boolean;
   trending?: boolean;
   updatedLabel?: string;
   source?: 'firestore' | 'catalog';

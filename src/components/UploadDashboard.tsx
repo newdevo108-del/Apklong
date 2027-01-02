@@ -3,6 +3,8 @@ import type { User } from 'firebase/auth';
 import {
   CheckCircle2,
   Edit3,
+  Eye,
+  EyeOff,
   FileArchive,
   ImagePlus,
   Lock,
@@ -75,6 +77,7 @@ export function UploadDashboard({
   const [fullDescription, setFullDescription] = useState('');
   const [whatsNew, setWhatsNew] = useState('');
   const [featured, setFeatured] = useState(false);
+  const [published, setPublished] = useState(true);
 
   const [iconUrl, setIconUrl] = useState('');
   const [screenshots, setScreenshots] = useState<string[]>([]);
@@ -112,6 +115,7 @@ export function UploadDashboard({
     setFullDescription(initialEditApp.fullDescription);
     setWhatsNew(initialEditApp.whatsNew);
     setFeatured(initialEditApp.featured);
+    setPublished(initialEditApp.published !== false);
     setIconUrl(normalizeImageUrl(initialEditApp.iconUrl));
     setScreenshots((initialEditApp.screenshots || []).slice(0, 8).map(normalizeImageUrl));
     setApkUrl(initialEditApp.apkUrl);
@@ -168,6 +172,7 @@ export function UploadDashboard({
     setFullDescription('');
     setWhatsNew('');
     setFeatured(false);
+    setPublished(true);
     setIconUrl('');
     setScreenshots([]);
     setScreenshotUrlDraft('');
@@ -197,6 +202,7 @@ export function UploadDashboard({
     setFullDescription(app.fullDescription);
     setWhatsNew(app.whatsNew);
     setFeatured(app.featured);
+    setPublished(app.published !== false);
     setIconUrl(normalizeImageUrl(app.iconUrl));
     setScreenshots((app.screenshots || []).slice(0, 8).map(normalizeImageUrl));
     setApkUrl(app.apkUrl);
@@ -413,6 +419,7 @@ export function UploadDashboard({
           minAndroid: minAndroid.trim().slice(0, 24) || 'Android 9.0+',
           license: license.trim().slice(0, 40) || 'Proprietary',
           featured,
+          published,
           updatedAt: serverTimestamp(),
         }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
         setFormSuccess(`Updated ${cleanTitle} to v${cleanVer}.`);
@@ -442,6 +449,7 @@ export function UploadDashboard({
           ratingAvg: 0,
           ratingCount: 0,
           featured,
+          published,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         }).catch((err) => handleFirestoreError(err, OperationType.CREATE, path));
@@ -453,6 +461,31 @@ export function UploadDashboard({
       setFormError(err instanceof Error ? err.message : 'Unable to save app listing.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleTogglePublish = async (app: AppListing) => {
+    if (!isAdminUser(user)) return;
+    const nextPublished = app.published === false;
+    const path = `apps/${app.id}`;
+    setFormError('');
+    setFormSuccess('');
+    try {
+      await updateDoc(doc(db, 'apps', app.id), {
+        published: nextPublished,
+        updatedAt: serverTimestamp(),
+      });
+      if (editingAppId === app.id) {
+        setPublished(nextPublished);
+      }
+      setFormSuccess(
+        nextPublished
+          ? `${app.title} is now live on the website.`
+          : `${app.title} is now unpublished (hidden from visitors).`
+      );
+      await onAppSaved();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
     }
   };
 
@@ -884,15 +917,26 @@ export function UploadDashboard({
             </div>
           </div>
 
-          <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer pt-1">
-            <input
-              type="checkbox"
-              checked={featured}
-              onChange={(e) => setFeatured(e.target.checked)}
-              className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-            />
-            <span>Feature this app on the store showcase</span>
-          </label>
+          <div className="space-y-2.5 pt-1">
+            <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={published}
+                onChange={(e) => setPublished(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>Visible on public store (uncheck to keep hidden / unpublished)</span>
+            </label>
+            <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={featured}
+                onChange={(e) => setFeatured(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>Feature this app on the store showcase</span>
+            </label>
+          </div>
 
           {formError && (
             <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">{formError}</p>
@@ -922,54 +966,85 @@ export function UploadDashboard({
           </div>
         </form>
 
-        {/* Published Apps Sidebar */}
+        {/* Manage Apps Sidebar */}
         <aside className="min-w-0 rounded-2xl bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 p-5 h-fit">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Your published apps ({myApps.length})
-          </h2>
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Manage apps ({myApps.length})
+            </h2>
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+              {myApps.filter((a) => a.published !== false).length} live ·{' '}
+              {myApps.filter((a) => a.published === false).length} hidden
+            </span>
+          </div>
           {myApps.length === 0 ? (
             <p className="mt-3 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-              Apps you publish from this account will appear here so you can upload new versions or remove old builds.
+              Apps you publish from this account will appear here so you can upload new versions, hide/unpublish them, or remove old builds.
             </p>
           ) : (
             <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
-              {myApps.map((app) => (
-                <div key={app.id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onOpenApp(app)}
-                    className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
-                  >
-                    <AppIcon app={app} size="sm" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                        {app.title}
-                      </p>
-                      <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
-                        v{app.version} · {app.apkSizeLabel}
-                      </p>
+              {myApps.map((app) => {
+                const isHidden = app.published === false;
+                return (
+                  <div key={app.id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenApp(app)}
+                      className={`flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer ${
+                        isHidden ? 'opacity-65' : ''
+                      }`}
+                    >
+                      <AppIcon app={app} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                            {app.title}
+                          </p>
+                          {isHidden && (
+                            <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300">
+                              Hidden
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
+                          v{app.version} · {app.apkSizeLabel}
+                        </p>
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePublish(app)}
+                        title={isHidden ? 'Publish (show on store)' : 'Unpublish (hide from store)'}
+                        aria-label={isHidden ? `Publish ${app.title}` : `Unpublish ${app.title}`}
+                        className={`p-2 rounded-lg cursor-pointer ${
+                          isHidden
+                            ? 'text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10'
+                            : 'text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {isHidden ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => loadForEdit(app)}
+                        aria-label={`Edit ${app.title}`}
+                        className="p-2 rounded-lg text-slate-500 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteApp(app)}
+                        aria-label={`Delete ${app.title}`}
+                        className="p-2 rounded-lg text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
-                  </button>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => loadForEdit(app)}
-                      aria-label={`Edit ${app.title}`}
-                      className="p-2 rounded-lg text-slate-500 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteApp(app)}
-                      aria-label={`Delete ${app.title}`}
-                      className="p-2 rounded-lg text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </aside>

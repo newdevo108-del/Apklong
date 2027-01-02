@@ -7,6 +7,8 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   HardDrive,
   ImagePlus,
   ShieldCheck,
@@ -42,6 +44,7 @@ interface AppDetailViewProps {
   user: User | null;
   onRequestAuth: () => void;
   onEditApp?: (app: AppListing) => void;
+  onTogglePublish?: (app: AppListing) => Promise<void>;
 }
 
 export function AppDetailView({
@@ -52,6 +55,7 @@ export function AppDetailView({
   user,
   onRequestAuth,
   onEditApp,
+  onTogglePublish,
 }: AppDetailViewProps) {
   const carouselRef = useRef<HTMLDivElement>(null);
   const [downloadState, setDownloadState] = useState<'idle' | 'downloading' | 'done' | 'error'>('idle');
@@ -319,6 +323,25 @@ export function AppDetailView({
         <span>Back to store</span>
       </button>
 
+      {isAdmin && app.published === false && (
+        <div className="mb-4 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-amber-800 dark:text-amber-200">
+            <EyeOff className="w-4 h-4 shrink-0" />
+            <span>This app is currently unpublished and hidden from visitors.</span>
+          </div>
+          {onTogglePublish && (
+            <button
+              type="button"
+              onClick={() => onTogglePublish(app)}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium cursor-pointer shrink-0"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Publish app</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Primary Hero Module */}
       <section className="rounded-2xl bg-white dark:bg-[#131920] border border-slate-200 dark:border-slate-800 p-5 md:p-8">
         <div className="flex flex-col sm:flex-row sm:items-start gap-5 md:gap-7">
@@ -378,6 +401,17 @@ export function AppDetailView({
                 <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
                   Saved to your device. Tap the .apk file to install.
                 </span>
+              )}
+
+              {isAdmin && onTogglePublish && app.published !== false && (
+                <button
+                  type="button"
+                  onClick={() => onTogglePublish(app)}
+                  className="inline-flex items-center justify-center gap-1.5 h-12 px-4 rounded-xl border border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-500/10 text-xs font-medium cursor-pointer shrink-0"
+                >
+                  <EyeOff className="w-4 h-4" />
+                  <span>Unpublish</span>
+                </button>
               )}
             </div>
 

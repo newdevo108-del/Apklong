@@ -193,6 +193,7 @@ function StoreContent() {
           ratingAvg: Number(data.ratingAvg || 0),
           ratingCount: Number(data.ratingCount || 0),
           featured: Boolean(data.featured),
+          published: data.published !== false,
           trending: false,
           updatedLabel: data.updatedAt?.toDate
             ? `Updated ${data.updatedAt.toDate().toLocaleDateString()}`
@@ -217,7 +218,10 @@ function StoreContent() {
     fetchServerDownloads().then(setServerDownloads);
   }, [loadFirestoreApps]);
 
-  const allApps = useMemo(() => firestoreApps, [firestoreApps]);
+  const allApps = useMemo(
+    () => firestoreApps.filter((a) => a.published !== false),
+    [firestoreApps]
+  );
 
   const getDownloads = useCallback(
     (app: AppListing) => app.downloadCount + (serverDownloads[app.id] || 0),
@@ -326,9 +330,12 @@ function StoreContent() {
 
       if (st.appId) {
         const match = appsRef.current.find((a) => a.id === st.appId) || null;
-        if (match) {
+        if (match && (match.published !== false || isAdminRef.current)) {
           pendingAppIdRef.current = null;
           setSelectedApp(match);
+        } else if (match) {
+          pendingAppIdRef.current = null;
+          setSelectedApp(null);
         } else {
           pendingAppIdRef.current = st.appId;
           setSelectedApp(null);
@@ -349,9 +356,13 @@ function StoreContent() {
     const match = firestoreApps.find((a) => a.id === pendingAppIdRef.current) || null;
     if (match) {
       pendingAppIdRef.current = null;
-      setSelectedApp(match);
+      if (match.published !== false || isAdmin) {
+        setSelectedApp(match);
+      } else {
+        setSelectedApp(null);
+      }
     }
-  }, [firestoreApps]);
+  }, [firestoreApps, isAdmin]);
 
   useEffect(() => {
     if (!isAdmin && activeTab === 'upload') {
@@ -469,6 +480,24 @@ function StoreContent() {
     }
   };
 
+  const handleTogglePublish = async (app: AppListing) => {
+    if (!isAdmin) return;
+    const nextPublished = app.published === false;
+    const path = `apps/${app.id}`;
+    try {
+      await updateDoc(doc(db, 'apps', app.id), {
+        published: nextPublished,
+        updatedAt: serverTimestamp(),
+      });
+      setSelectedApp((prev) =>
+        prev && prev.id === app.id ? { ...prev, published: nextPublished } : prev
+      );
+      await loadFirestoreApps();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  };
+
   const categoryCounts = useMemo(() => {
     const map: Record<string, number> = { All: allApps.length };
     for (const cat of APP_CATEGORIES) {
@@ -509,6 +538,7 @@ function StoreContent() {
               pushNavState('upload', null, selectedCategory);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+            onTogglePublish={handleTogglePublish}
           />
         ) : activeTab === 'upload' && isAdmin ? (
           <UploadDashboard
