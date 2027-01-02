@@ -32,7 +32,13 @@ import { TopNav } from './components/TopNav';
 import { UploadDashboard } from './components/UploadDashboard';
 import { HERO_BANNER_IMAGE } from './data/catalog';
 import { isAdminUser } from './lib/admin';
-import { auth, db, handleFirestoreError, testConnection } from './lib/firebase';
+import {
+  auth,
+  db,
+  fetchPublicAppsViaRest,
+  handleFirestoreError,
+  testConnection,
+} from './lib/firebase';
 import { fetchServerDownloads, recordServerDownload } from './lib/storage';
 import {
   APP_CATEGORIES,
@@ -76,6 +82,56 @@ function writeCachedApps(apps: AppListing[]): void {
   } catch {
     // ignore storage quota or privacy-mode errors
   }
+}
+
+function toDateObj(value: unknown): Date | null {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  if (typeof (value as { toDate?: () => Date }).toDate === 'function') {
+    const d = (value as { toDate: () => Date }).toDate();
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  return null;
+}
+
+function mapDocToAppListing(id: string, data: Record<string, unknown>): AppListing {
+  const updatedDate = toDateObj(data.updatedAt);
+  const createdDate = toDateObj(data.createdAt);
+  return {
+    id,
+    title: String(data.title || ''),
+    packageName: String(data.packageName || ''),
+    version: String(data.version || '1.0.0'),
+    versionCode: Number(data.versionCode || 1),
+    category: (APP_CATEGORIES.includes(data.category as AppCategory) ? data.category : 'Tools') as AppCategory,
+    shortDescription: String(data.shortDescription || ''),
+    fullDescription: String(data.fullDescription || ''),
+    whatsNew: String(data.whatsNew || ''),
+    developerId: String(data.developerId || ''),
+    developerName: String(data.developerName || 'Independent Developer'),
+    iconUrl: String(data.iconUrl || ''),
+    screenshots: Array.isArray(data.screenshots)
+      ? data.screenshots.filter((s): s is string => typeof s === 'string')
+      : [],
+    apkUrl: String(data.apkUrl || ''),
+    apkSizeBytes: Number(data.apkSizeBytes || 0),
+    apkSizeLabel: String(data.apkSizeLabel || '1.0 MB'),
+    sha256: String(data.sha256 || ''),
+    minAndroid: String(data.minAndroid || 'Android 9.0+'),
+    license: String(data.license || 'Proprietary'),
+    downloadCount: Number(data.downloadCount || 0),
+    ratingAvg: Number(data.ratingAvg || 0),
+    ratingCount: Number(data.ratingCount || 0),
+    featured: Boolean(data.featured),
+    published: data.published !== false,
+    trending: false,
+    updatedLabel: updatedDate
+      ? `Updated ${updatedDate.toLocaleDateString()}`
+      : 'Recently published',
+    source: 'firestore',
+    createdAtMs: createdDate ? createdDate.getTime() : Date.now(),
+    updatedAtMs: updatedDate ? updatedDate.getTime() : Date.now(),
+  };
 }
 
 interface NavHistoryState {
@@ -180,9 +236,8 @@ function StoreContent() {
     }
   }, [isDark]);
 
-  // Boot connection check & auth listener
+  // Auth listener (connection probe runs cleanly once initial catalog request finishes)
   useEffect(() => {
-    testConnection();
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
     });
@@ -200,6 +255,8 @@ function StoreContent() {
     };
   }, []);
 
+  const connectionTestedRef = useRef(false);
+
   const loadFirestoreApps = useCallback(async (attempt = 0) => {
     if (retryTimerRef.current !== null) {
       window.clearTimeout(retryTimerRef.current);
@@ -210,42 +267,9 @@ function StoreContent() {
     try {
       const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(100));
       const snap = await getDocs(q);
-      const loaded: AppListing[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          title: String(data.title || ''),
-          packageName: String(data.packageName || ''),
-          version: String(data.version || '1.0.0'),
-          versionCode: Number(data.versionCode || 1),
-          category: (APP_CATEGORIES.includes(data.category) ? data.category : 'Tools') as AppCategory,
-          shortDescription: String(data.shortDescription || ''),
-          fullDescription: String(data.fullDescription || ''),
-          whatsNew: String(data.whatsNew || ''),
-          developerId: String(data.developerId || ''),
-          developerName: String(data.developerName || 'Independent Developer'),
-          iconUrl: String(data.iconUrl || ''),
-          screenshots: Array.isArray(data.screenshots) ? data.screenshots.filter((s) => typeof s === 'string') : [],
-          apkUrl: String(data.apkUrl || ''),
-          apkSizeBytes: Number(data.apkSizeBytes || 0),
-          apkSizeLabel: String(data.apkSizeLabel || '1.0 MB'),
-          sha256: String(data.sha256 || ''),
-          minAndroid: String(data.minAndroid || 'Android 9.0+'),
-          license: String(data.license || 'Proprietary'),
-          downloadCount: Number(data.downloadCount || 0),
-          ratingAvg: Number(data.ratingAvg || 0),
-          ratingCount: Number(data.ratingCount || 0),
-          featured: Boolean(data.featured),
-          published: data.published !== false,
-          trending: false,
-          updatedLabel: data.updatedAt?.toDate
-            ? `Updated ${data.updatedAt.toDate().toLocaleDateString()}`
-            : 'Recently published',
-          source: 'firestore',
-          createdAtMs: data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now(),
-          updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
-        };
-      });
+      const loaded: AppListing[] = snap.docs.map((d) =>
+        mapDocToAppListing(d.id, d.data() as Record<string, unknown>)
+      );
       if (!mountedRef.current) return;
       setFirestoreApps(loaded);
       writeCachedApps(loaded);
@@ -258,15 +282,28 @@ function StoreContent() {
       const isTransient =
         code === 'unavailable' ||
         /unavailable|offline|network|failed to fetch/i.test(message);
-      if (isTransient && attempt < 1 && mountedRef.current) {
-        retryTimerRef.current = window.setTimeout(() => {
-          retryTimerRef.current = null;
-          if (mountedRef.current) {
-            void loadFirestoreApps(attempt + 1);
-          }
-        }, 2000);
+      if (isTransient) {
+        const restDocs = await fetchPublicAppsViaRest(100);
+        if (restDocs && mountedRef.current) {
+          const loaded = restDocs.map((d) => mapDocToAppListing(d.id, d.data));
+          setFirestoreApps(loaded);
+          writeCachedApps(loaded);
+          return;
+        }
+        if (attempt < 1 && mountedRef.current) {
+          retryTimerRef.current = window.setTimeout(() => {
+            retryTimerRef.current = null;
+            if (mountedRef.current) {
+              void loadFirestoreApps(attempt + 1);
+            }
+          }, 2000);
+        }
       }
     } finally {
+      if (!connectionTestedRef.current) {
+        connectionTestedRef.current = true;
+        void testConnection();
+      }
       if (mountedRef.current) {
         setLoadingApps(false);
       }

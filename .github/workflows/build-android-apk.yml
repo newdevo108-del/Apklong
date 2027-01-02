@@ -77,18 +77,21 @@ jobs:
         continue-on-error: true
         run: |
           RES_DIR="android/app/src/main/res"
-          if [ -f "public/pwa-512x512.png" ] && command -v convert >/dev/null 2>&1; then
+          ICON_SQ="public/pwa-512x512.png"
+          ICON_RD="public/pwa-maskable-512x512.png"
+          [ -f "$ICON_RD" ] || ICON_RD="$ICON_SQ"
+          if [ -f "$ICON_SQ" ] && command -v convert >/dev/null 2>&1; then
             rm -rf "$RES_DIR/mipmap-anydpi-v26"
-            convert public/pwa-512x512.png -resize 48x48 "$RES_DIR/mipmap-mdpi/ic_launcher.png"
-            convert public/pwa-512x512.png -resize 48x48 "$RES_DIR/mipmap-mdpi/ic_launcher_round.png"
-            convert public/pwa-512x512.png -resize 72x72 "$RES_DIR/mipmap-hdpi/ic_launcher.png"
-            convert public/pwa-512x512.png -resize 72x72 "$RES_DIR/mipmap-hdpi/ic_launcher_round.png"
-            convert public/pwa-512x512.png -resize 96x96 "$RES_DIR/mipmap-xhdpi/ic_launcher.png"
-            convert public/pwa-512x512.png -resize 96x96 "$RES_DIR/mipmap-xhdpi/ic_launcher_round.png"
-            convert public/pwa-512x512.png -resize 144x144 "$RES_DIR/mipmap-xxhdpi/ic_launcher.png"
-            convert public/pwa-512x512.png -resize 144x144 "$RES_DIR/mipmap-xxhdpi/ic_launcher_round.png"
-            convert public/pwa-512x512.png -resize 192x192 "$RES_DIR/mipmap-xxxhdpi/ic_launcher.png"
-            convert public/pwa-512x512.png -resize 192x192 "$RES_DIR/mipmap-xxxhdpi/ic_launcher_round.png"
+            convert "$ICON_SQ" -filter Lanczos -resize 48x48 "$RES_DIR/mipmap-mdpi/ic_launcher.png"
+            convert "$ICON_RD" -filter Lanczos -resize 48x48 "$RES_DIR/mipmap-mdpi/ic_launcher_round.png"
+            convert "$ICON_SQ" -filter Lanczos -resize 72x72 "$RES_DIR/mipmap-hdpi/ic_launcher.png"
+            convert "$ICON_RD" -filter Lanczos -resize 72x72 "$RES_DIR/mipmap-hdpi/ic_launcher_round.png"
+            convert "$ICON_SQ" -filter Lanczos -resize 96x96 "$RES_DIR/mipmap-xhdpi/ic_launcher.png"
+            convert "$ICON_RD" -filter Lanczos -resize 96x96 "$RES_DIR/mipmap-xhdpi/ic_launcher_round.png"
+            convert "$ICON_SQ" -filter Lanczos -resize 144x144 "$RES_DIR/mipmap-xxhdpi/ic_launcher.png"
+            convert "$ICON_RD" -filter Lanczos -resize 144x144 "$RES_DIR/mipmap-xxhdpi/ic_launcher_round.png"
+            convert "$ICON_SQ" -filter Lanczos -resize 192x192 "$RES_DIR/mipmap-xxxhdpi/ic_launcher.png"
+            convert "$ICON_RD" -filter Lanczos -resize 192x192 "$RES_DIR/mipmap-xxxhdpi/ic_launcher_round.png"
           fi
 
       - name: Build Debug APK

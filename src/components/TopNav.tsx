@@ -40,12 +40,11 @@ export function TopNav({
           onClick={() => onSelectTab('home')}
           className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-md"
         >
-          <span className="w-7 h-7 rounded-lg bg-[#0B0F14] dark:bg-emerald-500 flex items-center justify-center shrink-0">
-            <svg viewBox="0 0 24 24" className="w-4 h-4 text-emerald-400 dark:text-[#0B0F14]" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 4v11m0 0-4-4m4 4 4-4" />
-              <path d="M6 19h12" />
-            </svg>
-          </span>
+          <img
+            src="./pwa-192x192.png"
+            alt="apklong logo"
+            className="w-8 h-8 rounded-lg object-cover bg-white ring-1 ring-slate-200/80 dark:ring-slate-700/80 shrink-0"
+          />
           <span>apklong</span>
         </button>
 
