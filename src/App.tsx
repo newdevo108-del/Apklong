@@ -46,10 +46,36 @@ type SortMode = 'trending' | 'recent' | 'rating' | 'downloads';
 type LicenseFilter = 'all' | 'oss';
 
 const OSS_LICENSES = ['MIT', 'GPL', 'APACHE', 'BSD', 'MPL', 'AGPL', 'LGPL'];
+const APPS_CACHE_KEY = 'apklong_apps_cache';
 
 function isOpenSource(license: string): boolean {
   const upper = (license || '').toUpperCase();
   return OSS_LICENSES.some((tok) => upper.includes(tok));
+}
+
+function readCachedApps(): AppListing[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(APPS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is AppListing =>
+        Boolean(item) && typeof item === 'object' && typeof item.id === 'string' && typeof item.title === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedApps(apps: AppListing[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(APPS_CACHE_KEY, JSON.stringify(apps));
+  } catch {
+    // ignore storage quota or privacy-mode errors
+  }
 }
 
 interface NavHistoryState {
@@ -120,7 +146,7 @@ function StoreContent() {
   const [heroIndex, setHeroIndex] = useState(0);
 
   const [user, setUser] = useState<User | null>(null);
-  const [firestoreApps, setFirestoreApps] = useState<AppListing[]>([]);
+  const [firestoreApps, setFirestoreApps] = useState<AppListing[]>(() => readCachedApps());
   const [loadingApps, setLoadingApps] = useState(false);
   const [serverDownloads, setServerDownloads] = useState<Record<string, number>>({});
 
@@ -128,6 +154,8 @@ function StoreContent() {
   const isAdminRef = useRef(false);
   const pendingAppIdRef = useRef<string | null>(null);
   const historyReadyRef = useRef(false);
+  const retryTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
     appsRef.current = firestoreApps;
@@ -161,7 +189,22 @@ function StoreContent() {
     return unsub;
   }, []);
 
-  const loadFirestoreApps = useCallback(async () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const loadFirestoreApps = useCallback(async (attempt = 0) => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     setLoadingApps(true);
     const path = 'apps';
     try {
@@ -203,19 +246,41 @@ function StoreContent() {
           updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
         };
       });
+      if (!mountedRef.current) return;
       setFirestoreApps(loaded);
+      writeCachedApps(loaded);
     } catch (err) {
-      if (err instanceof Error && err.message.includes('permissions')) {
+      const code = (err as { code?: string })?.code || '';
+      const message = err instanceof Error ? err.message : String(err);
+      if (code === 'permission-denied' || message.includes('permissions')) {
         handleFirestoreError(err, OperationType.LIST, path);
       }
+      const isTransient =
+        code === 'unavailable' ||
+        /unavailable|offline|network|failed to fetch/i.test(message);
+      if (isTransient && attempt < 1 && mountedRef.current) {
+        retryTimerRef.current = window.setTimeout(() => {
+          retryTimerRef.current = null;
+          if (mountedRef.current) {
+            void loadFirestoreApps(attempt + 1);
+          }
+        }, 2000);
+      }
     } finally {
-      setLoadingApps(false);
+      if (mountedRef.current) {
+        setLoadingApps(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    loadFirestoreApps();
+    void loadFirestoreApps(0);
     fetchServerDownloads().then(setServerDownloads);
+    const handleOnline = () => {
+      void loadFirestoreApps(0);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
   }, [loadFirestoreApps]);
 
   const allApps = useMemo(

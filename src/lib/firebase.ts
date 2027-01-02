@@ -12,6 +12,9 @@ import {
 import {
   getFirestore,
   initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  memoryLocalCache,
   doc,
   getDocFromServer,
   type Firestore,
@@ -24,17 +27,33 @@ const app = initializeApp(firebaseConfig);
 // Pass firestoreDatabaseId explicitly to target the provisioned Enterprise database.
 // Force long polling because experimentalAutoDetectLongPolling is already the default
 // in Firebase v13 and can still hang for 10s when proxies/iframes buffer WebChannel streams.
+// Pair with persistent local cache (falling back to memory cache when IndexedDB is restricted)
+// so transient disconnects do not stall or blank out the store.
 function createFirestoreInstance(): Firestore {
   try {
     return initializeFirestore(
       app,
       {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
         experimentalForceLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    try {
+      return initializeFirestore(
+        app,
+        {
+          localCache: memoryLocalCache(),
+          experimentalForceLongPolling: true,
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    }
   }
 }
 
