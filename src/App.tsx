@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
@@ -52,6 +52,60 @@ function isOpenSource(license: string): boolean {
   return OSS_LICENSES.some((tok) => upper.includes(tok));
 }
 
+interface NavHistoryState {
+  apklong: true;
+  depth: number;
+  tab: ViewTab;
+  appId: string | null;
+  category: AppCategory | 'All';
+  lightbox: boolean;
+}
+
+function buildNavHash(tab: ViewTab, appId: string | null, category: AppCategory | 'All'): string {
+  if (appId) return `#/app/${encodeURIComponent(appId)}`;
+  if (tab === 'profile') return '#/profile';
+  if (tab === 'upload') return '#/admin';
+  if (tab === 'categories') {
+    return category === 'All' ? '#/categories' : `#/categories/${encodeURIComponent(category)}`;
+  }
+  return category === 'All' ? '' : `#/category/${encodeURIComponent(category)}`;
+}
+
+function parseInitialHash(): { tab: ViewTab; appId: string | null; category: AppCategory | 'All' } {
+  if (typeof window === 'undefined') {
+    return { tab: 'home', appId: null, category: 'All' };
+  }
+  const rawHash = window.location.hash.replace(/^#\/?/, '').trim();
+  if (!rawHash) return { tab: 'home', appId: null, category: 'All' };
+
+  const parts = rawHash.split('/').map((p) => {
+    try {
+      return decodeURIComponent(p);
+    } catch {
+      return p;
+    }
+  });
+
+  if (parts[0] === 'app' && parts[1]) {
+    return { tab: 'home', appId: parts[1], category: 'All' };
+  }
+  if (parts[0] === 'profile') {
+    return { tab: 'profile', appId: null, category: 'All' };
+  }
+  if (parts[0] === 'admin' || parts[0] === 'upload') {
+    return { tab: 'upload', appId: null, category: 'All' };
+  }
+  if (parts[0] === 'categories') {
+    const cat = parts[1];
+    const validCat = cat && APP_CATEGORIES.includes(cat as AppCategory) ? (cat as AppCategory) : 'All';
+    return { tab: 'categories', appId: null, category: validCat };
+  }
+  if (parts[0] === 'category' && parts[1] && APP_CATEGORIES.includes(parts[1] as AppCategory)) {
+    return { tab: 'home', appId: null, category: parts[1] as AppCategory };
+  }
+  return { tab: 'home', appId: null, category: 'All' };
+}
+
 function StoreContent() {
   const [isDark, setIsDark] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
@@ -69,6 +123,15 @@ function StoreContent() {
   const [firestoreApps, setFirestoreApps] = useState<AppListing[]>([]);
   const [loadingApps, setLoadingApps] = useState(false);
   const [serverDownloads, setServerDownloads] = useState<Record<string, number>>({});
+
+  const appsRef = useRef<AppListing[]>([]);
+  const isAdminRef = useRef(false);
+  const pendingAppIdRef = useRef<string | null>(null);
+  const historyReadyRef = useRef(false);
+
+  useEffect(() => {
+    appsRef.current = firestoreApps;
+  }, [firestoreApps]);
 
   // Sync dark mode class and theme-color meta tag
   useEffect(() => {
@@ -182,10 +245,113 @@ function StoreContent() {
 
   const isAdmin = useMemo(() => isAdminUser(user), [user]);
 
+  useEffect(() => {
+    isAdminRef.current = isAdmin;
+  }, [isAdmin]);
+
   const myApps = useMemo(
     () => (isAdmin ? firestoreApps : []),
     [firestoreApps, isAdmin]
   );
+
+  const pushNavState = useCallback(
+    (tab: ViewTab, appId: string | null, category: AppCategory | 'All') => {
+      if (typeof window === 'undefined') return;
+      const current = window.history.state as Partial<NavHistoryState> | null;
+      const sameScreen =
+        current?.apklong &&
+        current.tab === tab &&
+        (current.appId || null) === appId &&
+        (current.category || 'All') === category &&
+        !current.lightbox;
+      if (sameScreen) return;
+
+      const nextDepth = current?.apklong ? Number(current.depth || 0) + 1 : 1;
+      const hash = buildNavHash(tab, appId, category);
+      const nextUrl = `${window.location.pathname}${window.location.search}${hash}`;
+      const nextState: NavHistoryState = {
+        apklong: true,
+        depth: nextDepth,
+        tab,
+        appId,
+        category,
+        lightbox: false,
+      };
+      window.history.pushState(nextState, '', nextUrl);
+    },
+    []
+  );
+
+  // Initialize history stack entry & listen to Android / browser Back (popstate)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    if (!historyReadyRef.current) {
+      historyReadyRef.current = true;
+      const parsed = parseInitialHash();
+      const initialTab: ViewTab = parsed.tab === 'upload' ? 'home' : parsed.tab;
+      setActiveTab(initialTab);
+      setSelectedCategory(parsed.category);
+      if (parsed.appId) {
+        pendingAppIdRef.current = parsed.appId;
+      }
+      const initialHash = buildNavHash(initialTab, parsed.appId, parsed.category);
+      const initialUrl = `${window.location.pathname}${window.location.search}${initialHash}`;
+      const initialState: NavHistoryState = {
+        apklong: true,
+        depth: 0,
+        tab: initialTab,
+        appId: parsed.appId,
+        category: parsed.category,
+        lightbox: false,
+      };
+      window.history.replaceState(initialState, '', initialUrl);
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      const st = event.state as Partial<NavHistoryState> | null;
+      if (!st || !st.apklong) {
+        pendingAppIdRef.current = null;
+        setSelectedApp(null);
+        setSelectedCategory('All');
+        setActiveTab('home');
+        return;
+      }
+
+      const nextTab: ViewTab =
+        st.tab === 'upload' && !isAdminRef.current ? 'home' : st.tab || 'home';
+      const nextCategory: AppCategory | 'All' = st.category || 'All';
+      setActiveTab(nextTab);
+      setSelectedCategory(nextCategory);
+
+      if (st.appId) {
+        const match = appsRef.current.find((a) => a.id === st.appId) || null;
+        if (match) {
+          pendingAppIdRef.current = null;
+          setSelectedApp(match);
+        } else {
+          pendingAppIdRef.current = st.appId;
+          setSelectedApp(null);
+        }
+      } else {
+        pendingAppIdRef.current = null;
+        setSelectedApp(null);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Restore deep-linked or popped app once Firestore apps finish loading
+  useEffect(() => {
+    if (!pendingAppIdRef.current || firestoreApps.length === 0) return;
+    const match = firestoreApps.find((a) => a.id === pendingAppIdRef.current) || null;
+    if (match) {
+      pendingAppIdRef.current = null;
+      setSelectedApp(match);
+    }
+  }, [firestoreApps]);
 
   useEffect(() => {
     if (!isAdmin && activeTab === 'upload') {
@@ -226,27 +392,59 @@ function StoreContent() {
   }, [allApps, selectedCategory, licenseFilter, searchQuery, sortMode, getDownloads]);
 
   const handleSelectTab = (tab: ViewTab) => {
+    const nextTab: ViewTab = tab === 'upload' && !isAdmin ? 'home' : tab;
     setSelectedApp(null);
-    if (tab === 'upload' && !isAdmin) {
-      setActiveTab('home');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    setActiveTab(tab);
+    pendingAppIdRef.current = null;
+    setActiveTab(nextTab);
+    pushNavState(nextTab, null, selectedCategory);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleSelectCategory = (cat: AppCategory | 'All') => {
+    setSelectedCategory(cat);
+    pushNavState(activeTab, null, cat);
+  };
+
   const handleOpenApp = (app: AppListing) => {
+    pendingAppIdRef.current = null;
     setSelectedApp(app);
+    pushNavState(activeTab, app.id, selectedCategory);
+  };
+
+  const handleBackFromApp = () => {
+    const st = typeof window !== 'undefined'
+      ? (window.history.state as Partial<NavHistoryState> | null)
+      : null;
+    if (st?.apklong && Number(st.depth || 0) > 0) {
+      window.history.back();
+      return;
+    }
+    pendingAppIdRef.current = null;
+    setSelectedApp(null);
+    const homeUrl = `${window.location.pathname}${window.location.search}`;
+    const homeState: NavHistoryState = {
+      apklong: true,
+      depth: 0,
+      tab: 'home',
+      appId: null,
+      category: 'All',
+      lightbox: false,
+    };
+    window.history.replaceState(homeState, '', homeUrl);
+    setActiveTab('home');
+    setSelectedCategory('All');
   };
 
   const handleSearchChange = (q: string) => {
     setSearchQuery(q);
     if (selectedApp) {
       setSelectedApp(null);
+      pendingAppIdRef.current = null;
+      pushNavState(activeTab === 'upload' || activeTab === 'profile' ? 'home' : activeTab, null, selectedCategory);
     }
     if (q.trim() && (activeTab === 'upload' || activeTab === 'profile')) {
       setActiveTab('home');
+      pushNavState('home', null, selectedCategory);
     }
   };
 
@@ -301,13 +499,14 @@ function StoreContent() {
             app={selectedApp}
             downloads={getDownloads(selectedApp)}
             onDownloadComplete={handleDownloadComplete}
-            onBack={() => setSelectedApp(null)}
+            onBack={handleBackFromApp}
             user={user}
             onRequestAuth={() => handleSelectTab('profile')}
             onEditApp={(appToEdit) => {
               setEditTargetApp(appToEdit);
               setSelectedApp(null);
               setActiveTab('upload');
+              pushNavState('upload', null, selectedCategory);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />
@@ -368,7 +567,7 @@ function StoreContent() {
                           <button
                             key={cat}
                             type="button"
-                            onClick={() => setSelectedCategory(cat)}
+                            onClick={() => handleSelectCategory(cat)}
                             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
                               active
                                 ? 'bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
@@ -570,7 +769,7 @@ function StoreContent() {
                         <button
                           key={cat}
                           type="button"
-                          onClick={() => setSelectedCategory(cat)}
+                          onClick={() => handleSelectCategory(cat)}
                           className={`h-9 px-3.5 rounded-lg text-xs md:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                             active
                               ? 'bg-slate-900 dark:bg-emerald-500 text-white dark:text-slate-950'
@@ -679,7 +878,7 @@ function StoreContent() {
                           type="button"
                           onClick={() => {
                             setSearchQuery('');
-                            setSelectedCategory('All');
+                            handleSelectCategory('All');
                             setLicenseFilter('all');
                           }}
                           className="mt-5 h-10 px-5 rounded-lg bg-slate-900 dark:bg-emerald-500 text-white dark:text-slate-950 text-sm font-medium cursor-pointer"

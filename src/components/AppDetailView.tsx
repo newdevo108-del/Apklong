@@ -74,6 +74,27 @@ export function AppDetailView({
   const isAdmin = isAdminUser(user);
   const normalizedScreenshots = (app.screenshots || []).slice(0, 8).map(normalizeImageUrl).filter(Boolean);
 
+  const openLightbox = (idx: number) => {
+    setLightboxIndex(idx);
+    if (typeof window !== 'undefined' && !window.history.state?.lightbox) {
+      const current = (window.history.state || {}) as Record<string, unknown>;
+      const depth = typeof current.depth === 'number' ? current.depth + 1 : 1;
+      window.history.pushState(
+        { ...current, apklong: true, depth, lightbox: true },
+        '',
+        window.location.href
+      );
+    }
+  };
+
+  const closeLightbox = () => {
+    if (typeof window !== 'undefined' && window.history.state?.lightbox) {
+      window.history.back();
+      return;
+    }
+    setLightboxIndex(null);
+  };
+
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     setDownloadState('idle');
@@ -82,6 +103,26 @@ export function AppDetailView({
     setLightboxIndex(null);
     setFailedShots({});
   }, [app.id]);
+
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const handlePop = (event: PopStateEvent) => {
+      if (!event.state?.lightbox) {
+        setLightboxIndex(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeLightbox();
+      }
+    };
+    window.addEventListener('popstate', handlePop);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('popstate', handlePop);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [lightboxIndex]);
 
   useEffect(() => {
     let active = true;
@@ -448,7 +489,7 @@ export function AppDetailView({
                 <button
                   key={`${src}-${idx}`}
                   type="button"
-                  onClick={() => setLightboxIndex(idx)}
+                  onClick={() => openLightbox(idx)}
                   aria-label={`View screenshot ${idx + 1} of ${normalizedScreenshots.length}`}
                   className="snap-start shrink-0 h-56 sm:h-68 md:h-76 min-w-[140px] max-w-[88vw] rounded-2xl overflow-hidden bg-slate-100 dark:bg-[#0E1319] border border-slate-200 dark:border-slate-800 hover:border-emerald-500/60 transition-colors cursor-zoom-in flex items-center justify-center"
                 >
@@ -493,12 +534,15 @@ export function AppDetailView({
           role="dialog"
           aria-modal="true"
           aria-label="Screenshot preview"
-          onClick={() => setLightboxIndex(null)}
+          onClick={closeLightbox}
           className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <button
             type="button"
-            onClick={() => setLightboxIndex(null)}
+            onClick={(e) => {
+              e.stopPropagation();
+              closeLightbox();
+            }}
             aria-label="Close preview"
             className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
           >
